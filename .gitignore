@@ -44,3 +44,10 @@ c[0-9].log
 options.txt
 usercache.json
 usernamecache.json
+
+# Keep root documentation limited to essentials
+/*.md
+/*.txt
+!/README.md
+!/LICENSE.txt
+!/CREDITS.txt
