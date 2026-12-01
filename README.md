@@ -25,4 +25,10 @@ $env:GRADLE_USER_HOME = 'D:/gradle-home'
 - `src/main/resources`：资源、核心档案及 Mixin 配置
 - `tools`：开发与自检代码
 
-许可证与第三方声明见 `LICENSE.txt`、`CREDITS.txt`。
+## 许可证
+
+序衡原创代码与资源采用 **MIT License**，全文见 [LICENSE.txt](LICENSE.txt)。
+
+第三方组件保留各自许可：Forge 模板的许可见 `third_party/forge/LICENSE.txt`，致谢见 `CREDITS.txt`；Gradle Wrapper 与启动脚本采用 Apache-2.0，许可见 `third_party/gradle/LICENSE.txt`。
+
+构建依赖的永生核心、Minecraft 及其他第三方内容遵循各自许可，本项目的 MIT 许可不替代这些许可。
