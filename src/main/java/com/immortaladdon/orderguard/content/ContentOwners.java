@@ -4,9 +4,9 @@ import java.util.Set;
 
 /** 采用已核对的注册命名空间／前缀；未知内容不猜测归属。 */
 public final class ContentOwners {
-    private static final Set<String> EVENTS = Set.of("TAIJI", "STELLAR_AXIS", "THUNDER_WALKER", "RADIANT",
+    private static final Set<String> EVENTS = Set.of("TAIJI", "STELLAR_AXIS", "LEIYU", "RADIANT",
             "INVENTOR", "DUELIST", "REDEEMER", "CRITICAL_WALKER", "SENIOR_ENGINEER", "MECHANICAL_PIONEER", "PLAGUE", "FANREN_CULTIVATOR");
-    private static final Set<String> WEAPONS = Set.of("TAIJI", "STELLAR_AXIS", "THUNDER_WALKER", "RADIANT",
+    private static final Set<String> WEAPONS = Set.of("TAIJI", "STELLAR_AXIS", "LEIYU", "RADIANT",
             "INVENTOR", "SENIOR_ENGINEER", "MECHANICAL_PIONEER", "PLAGUE");
     private static final Set<String> NO_WEAPONS = Set.of("DUELIST", "REDEEMER", "CRITICAL_WALKER", "FANREN_CULTIVATOR");
     private ContentOwners() { }
@@ -21,12 +21,13 @@ public final class ContentOwners {
             return null;
         }
         if (!"immortal".equals(namespace)) return null;
-        if (path.startsWith("tw_")) return "THUNDER_WALKER";
+        if (path.startsWith("tw_")) return "LEIYU";
         if (path.startsWith("stellar_")) return "STELLAR_AXIS";
         if (path.startsWith("taiji_")) return "TAIJI";
         return null;
     }
     public static boolean supported(String profession, ContentCategory kind) {
+        profession = ContentIdentity.canonical(profession);
         return kind == ContentCategory.ALL || kind == ContentCategory.TALENT
                 || kind == ContentCategory.EVENT && EVENTS.contains(profession)
                 || kind == ContentCategory.WEAPON && WEAPONS.contains(profession);

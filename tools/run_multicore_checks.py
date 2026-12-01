@@ -16,8 +16,9 @@ def main():
     parser.add_argument('--release', type=Path, required=True)
     parser.add_argument('--java-home', type=Path, default=Path('D:/java17'))
     parser.add_argument('--gradle-home', type=Path, default=Path('D:/gradle-home'))
+    parser.add_argument('--output-dir', type=Path, default=PROJECT / 'build/multicore-checks')
     args = parser.parse_args()
-    out = PROJECT / 'build/multicore-checks'; out.mkdir(parents=True, exist_ok=True)
+    out = args.output_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, JAVA_TOOL_OPTIONS='-Dfile.encoding=UTF-8', PYTHONIOENCODING='utf-8')
     def run(binary, params, log):
         executable = args.java_home / 'bin' / (binary + '.exe')

@@ -69,6 +69,7 @@ with zipfile.ZipFile(jar) as archive:
             assert len(profile["classes"]) == 4 and all(re.fullmatch("[0-9a-f]{64}", v) for v in profile["classes"].values())
             assert all(len(set(data[key])) == len(data[key]) for key in profile["counts"]), "duplicate baseline identity"
         expected_profiles = {"test3", "modern", "public13"} if tuple(map(int, version.split('.'))) >= (0, 3, 22) else {"test3", "modern"}
+        if tuple(map(int, version.split("."))) >= (0, 3, 23): expected_profiles.add("public13-hotfix1")
         assert set(profile_counts) == expected_profiles, "missing or unexpected profiles"
     classes = [name for name in names if name.endswith(".class")]
     assert all(name.startswith("com/immortaladdon/orderguard/") for name in classes), "bundled dependency class"

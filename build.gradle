@@ -125,7 +125,7 @@ repositories {
 // 公测1.3搬迁基线；显式覆盖仅影响本次构建，不回退到其他实例。
 def coreJar = providers.gradleProperty('coreJar').isPresent()
         ? file(providers.gradleProperty('coreJar').get())
-        : file('../../../mods/immortal-公测V1.3.jar')
+        : file('../../../mods/immortal-公测V1.3-hotfix1.jar')
 if (!coreJar.isFile()) {
     throw new GradleException('找不到公测1.3编译核心：' + coreJar + '；可使用 -PcoreJar=路径。')
 }

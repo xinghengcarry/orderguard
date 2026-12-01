@@ -20,7 +20,7 @@ public final class CompatibilityMonitor {
     private static final Map<String, String> OWNERS = Map.ofEntries(
             Map.entry("com/immortaladdon/taiji/", "taiji"), Map.entry("com/immortaladdon/stellaraxis/", "stellaraxis"),
             // 雷狱合并发行 JAR 的 Forge modid 是 leiyu；Java 包仍保留 thunderwalker 以兼容已有类路径。
-            Map.entry("com/immortaladdon/thunderwalker/", "leiyu"), Map.entry("com/immortaladdon/inventor/", "inventor"),
+            Map.entry("com/immortaladdon/leiyu/", "leiyu"), Map.entry("com/immortaladdon/thunderwalker/", "leiyu"), Map.entry("com/immortaladdon/inventor/", "inventor"),
             Map.entry("com/immortaladdon/duelist/", "duelist"), Map.entry("com/immortaladdon/redeemer/", "redeemer"),
             Map.entry("com/mydlc/", "mydlc"), Map.entry("com/immortaldlc/machina/", "immortal_dlc_machina"),
             Map.entry("com/immortaladdon/plague/", "plague"), Map.entry("com/immortaldlc/fanren/", "immortal_dlc_fanren"),

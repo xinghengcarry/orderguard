@@ -10,6 +10,7 @@ public final class ContentState {
         Map<String, Integer> values = new HashMap<>();
         if (body != null) for (String line : body.split("\n")) {
             String[] parts = line.trim().split(":", -1);
+            if (parts.length >= 2) parts[1] = ContentIdentity.canonical(parts[1]);
             if (parts.length == 2 && parts[0].equals("P") && !parts[1].isBlank()) values.put(parts[1], 7);
             else if (parts.length == 3 && parts[0].equals("C") && !parts[1].isBlank()) {
                 try {
@@ -21,7 +22,7 @@ public final class ContentState {
         }
         return new ContentState(values);
     }
-    public int mask(String profession) { return masks.getOrDefault(profession, 0); }
+    public int mask(String profession) { return masks.getOrDefault(ContentIdentity.canonical(profession), 0); }
     public boolean anyDisabled(ContentCategory category) {
         return masks.values().stream().anyMatch(mask -> (mask & category.mask) == category.mask);
     }

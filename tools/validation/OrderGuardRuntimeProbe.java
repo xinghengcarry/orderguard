@@ -50,7 +50,8 @@ public final class OrderGuardRuntimeProbe {
             Class.forName("com.tearhpi.immortal.profession."+target);
         Class.forName("com.tearhpi.immortal.game.room.reward.CombatRewardTemplate");
         Class.forName("com.tearhpi.immortal.unknownarea.exploration.ExplorationEffects");
-        check(Baseline.profileId().equals("public13"),"actual Forge source selects public13");
+        String expectedProfile=System.getProperty("orderguard.validation.profile","public13-hotfix1");
+        check(Baseline.profileId().equals(expectedProfile),"actual Forge source selects "+expectedProfile);
         check(!OrderGuard.degraded() && !OrderGuard.drifted(),"world starts with healthy frozen tables");
         check(!OrderGuard.result("debuff").rewritable,"debuff remains audit-only");
         boolean locked=false;try { OrderGuard.normalize("validation-after-world-load",true); }

@@ -104,7 +104,7 @@ def main():
     parser.add_argument("--output-dir",type=Path,default=PROJECT / "build/audit-checks",help="isolated harness outputs for another runtime")
     parser.add_argument("--framework-only", action="store_true", help="rerun framework/API stages after earlier groups have passed")
     parser.add_argument("--fixtures", type=Path, help="optional offline JAR fixture directory; never installed")
-    parser.add_argument("--core", type=Path, default=GAME / "mods/immortal-公测V1.3.jar", help="single raw core fixture; never select by mod directory order")
+    parser.add_argument("--core", type=Path, default=GAME / "mods/immortal-公测V1.3-hotfix1.jar", help="single raw core fixture; never select by mod directory order")
     parser.add_argument("--release", type=Path, help="run real-core harnesses against the final release JAR instead of build classes")
     parser.add_argument("--compare-baseline", type=Path, help="also compare actual layouts/fingerprints against a previous release JAR")
     parser.add_argument("--tests", nargs="+", choices=TEST_NAMES, help="run only named harnesses after earlier checks; reports selected scope")

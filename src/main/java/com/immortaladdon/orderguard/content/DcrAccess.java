@@ -6,7 +6,7 @@ import net.minecraft.server.MinecraftServer;
 
 /** 使用已安装 DCR 的 leader，不创建第二份世界开关数据或反射修改静态集合。 */
 public final class DcrAccess {
-    private static final String[] PACKAGES = {"stellaraxis", "taiji", "thunderwalker"};
+    private static final String[] PACKAGES = {"stellaraxis", "taiji", "leiyu", "thunderwalker"};
     private static volatile Bridge bridge;
     private static volatile boolean resolved;
     private static final ContentState EMPTY = ContentState.parse("");
@@ -82,6 +82,7 @@ public final class DcrAccess {
             invoke(category, server, profession, Enum.valueOf((Class) category.getParameterTypes()[2], kind.name()));
         }
         public void set(MinecraftServer server, String profession, ContentCategory kind, boolean enabled) {
+            profession = ContentIdentity.backend(profession);
             int original = ContentState.parse(body()).mask(profession);
             int desired = kind == ContentCategory.ALL ? (enabled ? 0 : 7)
                     : enabled ? original & ~kind.mask : original | kind.mask;

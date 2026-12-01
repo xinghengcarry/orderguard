@@ -47,6 +47,22 @@
         "com/tearhpi/immortal/profession/TalentRoller.class": "3994efd764a42b3348380aad68e7424ad73850fc0445c79d0f57c49da0c14b69",
         "com/tearhpi/immortal/effect/DebuffType.class": "145b89ca024c91b0cc14dc1f56ae6d123508c18eb918f27bf2b7049496877dfe"
       }
+    },
+    {
+      "id": "public13-hotfix1",
+      "resource": "/data/orderguard/profiles/public13.json",
+      "counts": {
+        "profession": 12,
+        "talent": 155,
+        "tags": 14,
+        "debuff": 20
+      },
+      "classes": {
+        "com/tearhpi/immortal/profession/Talent.class": "6bd1f4497ade47b4d847b73fe573322cbb54362722b98e504d030539de22402f",
+        "com/tearhpi/immortal/profession/Profession.class": "b226e3514ff877a06834c5c1892a3d9f105296f52839371bc4d78ffbf66ec501",
+        "com/tearhpi/immortal/profession/TalentRoller.class": "3994efd764a42b3348380aad68e7424ad73850fc0445c79d0f57c49da0c14b69",
+        "com/tearhpi/immortal/effect/DebuffType.class": "145b89ca024c91b0cc14dc1f56ae6d123508c18eb918f27bf2b7049496877dfe"
+      }
     }
   ]
 }
