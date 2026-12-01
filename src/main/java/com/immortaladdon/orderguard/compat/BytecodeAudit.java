@@ -177,6 +177,7 @@ public final class BytecodeAudit {
                         if (entry != null) try (InputStream stream = jar.getInputStream(entry)) { target = read(stream.readAllBytes()); }
                     }
                     if (target == null) {
+                        if (!isCore && renamedOptionalTargetPresent(scan, mixin, name)) continue;
                         if (isCore || ownerLoaded(owner, loadedIds)) scan.findings.add(apiFinding(name, mixin.name, "适配目标类缺失", List.of(owner)));
                         continue;
                     }
@@ -184,6 +185,21 @@ public final class BytecodeAudit {
                 }
             }
         } catch (Exception | LinkageError failure) { scan.incomplete("ADAPTER_SCAN", "关键接口检测未完成", failure.toString(), core.source); }
+    }
+    /** Old/new Leiyu names are alternatives only when this Pseudo mixin declares both and the other class exists. */
+    private static boolean renamedOptionalTargetPresent(Scan scan, ClassNode mixin, String missing) {
+        if (annotation(mixin.visibleAnnotations, mixin.invisibleAnnotations, "Pseudo") == null) return false;
+        String alternative = switch (missing) {
+            case "com/immortaladdon/thunderwalker/dcr/DcrProfessionSwitch" -> "com/immortaladdon/leiyu/dcr/DcrProfessionSwitch";
+            case "com/immortaladdon/leiyu/dcr/DcrProfessionSwitch" -> "com/immortaladdon/thunderwalker/dcr/DcrProfessionSwitch";
+            case "com/immortaladdon/thunderwalker/ThunderWalkerProfession" -> "com/immortaladdon/leiyu/LeiyuProfession";
+            case "com/immortaladdon/leiyu/LeiyuProfession" -> "com/immortaladdon/thunderwalker/ThunderWalkerProfession";
+            default -> "";
+        };
+        if (alternative.isEmpty() || !scan.definitions.containsKey(alternative)) return false;
+        AnnotationNode declaration = annotation(mixin.visibleAnnotations, mixin.invisibleAnnotations, "Mixin");
+        return list(value(declaration, "targets")).stream().map(Object::toString).map(name -> name.replace('.', '/'))
+                .anyMatch(alternative::equals);
     }
     private static void auditMembers(Scan scan, ClassNode mixin, ClassNode target, String owner) {
         for (MethodNode handler : mixin.methods) {

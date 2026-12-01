@@ -2,10 +2,20 @@
 
 永生 DLC 的内容排序、联机布局对齐与兼容检测模组。
 
-- 当前版本：0.3.23，适配永生公测 1.3-hotfix1，保留原版 1.3 与已有旧核心支持
+- 当前版本：0.3.24，适配永生公测 1.3-hotfix1，保留原版 1.3 与已有旧核心支持
 - Minecraft：1.20.1
 - Forge 工程版本：47.4.28
 - Java：17
+
+## 0.3.24 更新
+
+- 修复雷狱统一为 leiyu 标识后，缺失旧包名适配目标产生的两条兼容误报警。
+- 仅当同一可选 `@Pseudo` 适配器同时声明新旧目标、且替代类实际存在时跳过缺失项；真正缺类、缺方法及必需目标仍会告警。
+- 保留 0.3.23 的 hotfix1 核心档案及新旧雷狱支持，实际 Mixin 适配器保持不变。
+
+验证：Java 17 完整构建、发行包检查及 18 项适配扫描回归通过，覆盖新包、旧 modid、旧包名、未安装、真实缺类、缺方法、必需目标与新旧共存。
+
+回归入口：`tools/AdapterAliasChecks.java`，参数依次为序衡包、新雷狱包、旧雷狱包、核心包和输出目录。
 
 ## 0.3.23 更新
 
@@ -26,7 +36,7 @@ $env:GRADLE_USER_HOME = 'D:/gradle-home'
 & .\gradlew.bat -g D:/gradle-home '-PcoreJar=D:/path/to/immortal-公测V1.3-hotfix1.jar' build
 ```
 
-产物：`build/libs/immortal-序衡.0.3.23.jar`。
+产物：`build/libs/immortal-序衡.0.3.24.jar`。
 
 ## 目录
 
