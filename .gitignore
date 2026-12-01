@@ -1,0 +1,46 @@
+# eclipse
+bin
+*.launch
+.settings
+.metadata
+.classpath
+.project
+
+# idea
+out
+*.ipr
+*.iws
+*.iml
+.idea
+
+# gradle
+build
+.gradle
+
+# other
+eclipse
+run
+
+# Files from Forge MDK
+forge*changelog.txt
+# Independent project build and runtime outputs
+**/build/
+**/.gradle/
+**/.gradle-user-home/
+**/run/
+**/run-clean/
+**/logs/
+**/crash-reports/
+**/backup/
+**/out/
+**/dist/
+**/__pycache__/
+**/.mcdev/
+build_*.log
+build_out*.log
+*_out_*.log
+compile*.log
+c[0-9].log
+options.txt
+usercache.json
+usernamecache.json

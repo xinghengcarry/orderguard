@@ -1,0 +1,52 @@
+{
+  "profiles": [
+    {
+      "id": "test3",
+      "resource": "/data/orderguard/baseline.json",
+      "counts": {
+        "profession": 11,
+        "talent": 152,
+        "tags": 13,
+        "debuff": 19
+      },
+      "classes": {
+        "com/tearhpi/immortal/profession/Talent.class": "ec9d08777dce46f2abfd1fc9ecdb0c255d56c3a9937272ce4f76bfe861ba2e83",
+        "com/tearhpi/immortal/profession/Profession.class": "6751e7ea44acef1985619ca16062b618797bbbb52db3050449079e963a9f27d5",
+        "com/tearhpi/immortal/profession/TalentRoller.class": "b0fd53c8865870aecba9135e831fe0c922bb1c37bb971f3b7f498e86189fc30d",
+        "com/tearhpi/immortal/effect/DebuffType.class": "d8ea972ff2dc6928c89afed4add3389e9c38210f905c11f01dde71c51a120748"
+      }
+    },
+    {
+      "id": "modern",
+      "resource": "/data/orderguard/profiles/modern.json",
+      "counts": {
+        "profession": 12,
+        "talent": 155,
+        "tags": 14,
+        "debuff": 20
+      },
+      "classes": {
+        "com/tearhpi/immortal/profession/Talent.class": "65f6fc371cd799f2c822763c0fa123704c3f32f7dc2f36e7f08fb292092f94b9",
+        "com/tearhpi/immortal/profession/Profession.class": "3dc81ebe8f9afda4f35d4f45426666c3300676fd70b2ee2c920b825b7b06b6ff",
+        "com/tearhpi/immortal/profession/TalentRoller.class": "3994efd764a42b3348380aad68e7424ad73850fc0445c79d0f57c49da0c14b69",
+        "com/tearhpi/immortal/effect/DebuffType.class": "9ea3e9e64550effdd57fedf6017d9cf8fb0105ec2b2ffa06cae3f752e9613677"
+      }
+    },
+    {
+      "id": "public13",
+      "resource": "/data/orderguard/profiles/public13.json",
+      "counts": {
+        "profession": 12,
+        "talent": 155,
+        "tags": 14,
+        "debuff": 20
+      },
+      "classes": {
+        "com/tearhpi/immortal/profession/Talent.class": "ecccaae928b66f7bebd54acf55ea62757be501fa9dd48539e6f01ff6446d2add",
+        "com/tearhpi/immortal/profession/Profession.class": "b226e3514ff877a06834c5c1892a3d9f105296f52839371bc4d78ffbf66ec501",
+        "com/tearhpi/immortal/profession/TalentRoller.class": "3994efd764a42b3348380aad68e7424ad73850fc0445c79d0f57c49da0c14b69",
+        "com/tearhpi/immortal/effect/DebuffType.class": "145b89ca024c91b0cc14dc1f56ae6d123508c18eb918f27bf2b7049496877dfe"
+      }
+    }
+  ]
+}

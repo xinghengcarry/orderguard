@@ -1,0 +1,37 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+accessTransformers = ["META-INF/accesstransformer.cfg"]
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="永生 · 序衡（DLC 枚举排序管理）"
+authors="${mod_authors}"
+description='''进游戏前归一核心的封闭枚举与静态表（Profession / Talent / TAGS），通过登录载荷对齐主机布局。
+提供核心同款 DLC 管理界面：排序在下次加载世界生效，内容开关通过已安装的 DCR 在当前世界应用。
+启动时检查 DLC 之间的内容与 Mixin 注入兼容，仅提示有明确证据的问题；光影、性能模组与无法确认的重叠不参与提示。'''
+# 双端使用相同版本；通道协议固定 og1，布局通过登录载荷校验和对齐。
+displayTest="MATCH_VERSION"
+
+# 核心模组：本模组只读取它的封闭枚举与静态表，必须在它之后加载。
+[[dependencies.${mod_id}]]
+    modId="forge"
+    mandatory=true
+    versionRange="${forge_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="immortal"
+    mandatory=true
+    versionRange="[1.0.0,)"
+    ordering="AFTER"
+    side="BOTH"

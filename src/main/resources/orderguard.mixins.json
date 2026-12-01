@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.immortaladdon.orderguard.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": [
+    "DcrStateMixin", "TalentContentMixin", "WeaponContentMixin", "ExplorationContentMixin",
+    "RadiantContentMixin", "RadiantTalentMixin", "TaijiEventMixin", "ThunderEventMixin",
+    "TalentGrantMixin", "TalentCardContentMixin", "EquipmentContentMixin", "FrameworkContentMixin", "FrameworkSkillMixin",
+    "FrameworkCallbackMixin", "FrameworkItemMixin", "LegacyProfessionEventMixin",
+    "InventorEventsMixin", "DuelistEventsMixin", "RedeemerEventsMixin", "InventorBoxPoolMixin",
+    "InventorMenuMixin", "CriticalForgeEventsMixin",
+    "CriticalTalentEventsMixin", "PioneerDeathMixin", "MachinaTalentMixin", "MachinaTeamTalentMixin", "PioneerPoolMixin",
+    "FanrenContentMixin", "FanrenSkillMixin", "PlagueTalentMixin", "PlagueSkillMixin",
+    "PlagueStarterMixin", "PlagueRewardMixin", "PlagueCardMixin", "PlagueActionMixin",
+    "PlagueWandMixin", "PlagueProgramMixin", "ProfessionCardActionMixin"
+  ],
+  "injectors": {"defaultRequire": 1}
+}
