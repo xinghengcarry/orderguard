@@ -6,6 +6,21 @@ import java.util.*;
 /** 菜单、启动应用和服务端命令共享的纯排序规则。 */
 public final class DlcOrder {
     private DlcOrder() { }
+    /** 菜单编辑的纯结果；磁盘协调只负责映射配置和持久化。 */
+    public record PreferenceUpdate(List<String> dlcOrder, Map<String, List<String>> pins, boolean lockCore) {
+        public PreferenceUpdate {
+            dlcOrder = List.copyOf(dlcOrder);
+            Map<String, List<String>> copy = new LinkedHashMap<>();
+            pins.forEach((id, keys) -> copy.put(id, List.copyOf(keys)));
+            pins = Collections.unmodifiableMap(copy);
+        }
+    }
+    public static PreferenceUpdate preferences(Map<String, List<String>> originalPins, List<DlcGroup> groups,
+                                               List<String> previous, boolean reset) {
+        Map<String, List<String>> pins = new LinkedHashMap<>(originalPins);
+        if (reset) { pins.put("profession", List.of()); pins.put("talent", List.of()); }
+        return new PreferenceUpdate(reset ? List.of() : savedIds(groups, previous), pins, true);
+    }
     public static List<DlcGroup> ordered(List<DlcGroup> groups, List<String> preferred) {
         Map<String, DlcGroup> byId = new LinkedHashMap<>();
         Set<String> professions = new HashSet<>(), talents = new HashSet<>();

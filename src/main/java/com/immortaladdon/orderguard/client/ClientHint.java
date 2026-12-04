@@ -2,6 +2,8 @@ package com.immortaladdon.orderguard.client;
 
 import com.immortaladdon.orderguard.OrderGuard;
 import com.immortaladdon.orderguard.OrderGuardMod;
+import com.immortaladdon.orderguard.LayoutState;
+import com.immortaladdon.orderguard.net.LayoutSync;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -24,7 +26,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = OrderGuardMod.MODID, value = Dist.CLIENT)
 public final class ClientHint {
     private static boolean restorePending;
-    private static long restoreGeneration;
+    private static LayoutState.Token restoreToken;
     private ClientHint() {
     }
 
@@ -48,31 +50,41 @@ public final class ClientHint {
         if (!isRestoreScreen(event.getScreen())) {
             return;
         }
-        if (restorePending && restoreGeneration != OrderGuard.generation()) restorePending=false;
-        if (!restorePending && OrderGuard.lastAdopt()!=null) requestRestore();
-        restoreIfSafe();
+        synchronized (OrderGuard.class) {
+            if (restorePending && !OrderGuard.matches(restoreToken)) restorePending=false;
+            if (!restorePending && OrderGuard.lastAdopt()!=null) requestRestore();
+            restoreIfSafe();
+        }
     }
 
     /** 等集成服完全停止后在客户端线程恢复，避免退出事件与服务器写表交错。 */
     public static void afterServerStopped() {
         Minecraft minecraft=Minecraft.getInstance();
-        long expectedGeneration=OrderGuard.generation();
+        LayoutState.Token expectedToken=OrderGuard.state().token();
         minecraft.execute(() -> {
-            if(!OrderGuard.canRestoreLocal(expectedGeneration))return;
-            restorePending=true;restoreGeneration=expectedGeneration;
-            restoreIfSafe();
+            synchronized (OrderGuard.class) {
+                if(!OrderGuard.canRestoreLocal(expectedToken))return;
+                restorePending=true;restoreToken=expectedToken;
+                restoreIfSafe();
+            }
         });
     }
 
     @SubscribeEvent
     public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
-        clearRemoteState();
-        requestRestore();
-        restoreIfSafe();
+        synchronized (OrderGuard.class) {
+            var expectedConnection=event.getConnection();
+            var live=Minecraft.getInstance().getConnection();
+            if(live!=null && live.getConnection()!=expectedConnection)return;
+            if(!LayoutSync.clearClientSession(expectedConnection))return;
+            clearRemoteState();
+            requestRestore();
+            restoreIfSafe();
+        }
     }
 
     private static void requestRestore() {
-        restorePending=true;restoreGeneration=OrderGuard.generation();
+        restorePending=true;restoreToken=OrderGuard.state().token();
     }
 
     @SubscribeEvent
@@ -81,14 +93,17 @@ public final class ClientHint {
     }
 
     private static void restoreIfSafe() {
-        if(!restorePending)return;
-        if(restoreGeneration!=OrderGuard.generation()) {restorePending=false;return;}
-        Minecraft minecraft=Minecraft.getInstance();
-        if(!OrderGuard.canRestoreLocal(restoreGeneration) || minecraft.getSingleplayerServer()!=null
-                || minecraft.getConnection()!=null || !isRestoreScreen(minecraft.screen))return;
-        clearRemoteState();
-        OrderGuardMod.restoreLocalLayout(restoreGeneration);
-        restorePending=false;
+        synchronized (OrderGuard.class) {
+            if(!restorePending)return;
+            if(!OrderGuard.matches(restoreToken)) {restorePending=false;return;}
+            Minecraft minecraft=Minecraft.getInstance();
+            if(!OrderGuard.canRestoreLocal(restoreToken) || minecraft.getSingleplayerServer()!=null
+                    || minecraft.getConnection()!=null || !isRestoreScreen(minecraft.screen))return;
+            if(!LayoutSync.clearClientSession(restoreToken))return;
+            clearRemoteState();
+            OrderGuardMod.restoreLocalLayout(OrderGuard.state().token());
+            restorePending=false;
+        }
     }
 
     private static boolean isRestoreScreen(Screen screen) {

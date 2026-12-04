@@ -101,7 +101,7 @@ public final class ArchitectureHarness {
             if (failNextWrite) { failNextWrite = false; throw new IllegalStateException("write failure"); }
             entries = new ArrayList<>();
             for (int i = 0; i < ordered.size(); i++) {
-                Entry old = ordered.get(i); entries.add(new Entry(old.key, old.tieBreak, old.element, i, i));
+                Entry old = ordered.get(i); entries.add(new Entry(old.key, old.tieBreak, old.element, i, i, old.metadata));
             }
         }
         List<String> keys() { return entries.stream().map(e -> e.key).toList(); }

@@ -1,19 +1,17 @@
 package com.immortaladdon.orderguard.content;
 
-/** Compatibility at the DCR boundary; presentation and new data use the canonical profession name. */
+/** Canonical public identity and the independently versioned backend enum-name mapping. */
 public final class ContentIdentity {
-    private static final String LEGACY = "THUNDER_WALKER";
-    private ContentIdentity() {}
-    public static String canonical(String name) {
-        return LEGACY.equalsIgnoreCase(name) || "LEIYU".equalsIgnoreCase(name) ? "LEIYU" : name;
-    }
+    private static final String LEGACY_BACKEND_ENUM = "THUNDER_WALKER";
+    private ContentIdentity() { }
+    public static String canonical(String name) { return ContentCapabilityCatalog.canonical(name); }
     public static String backend(String name) {
         String canonical = canonical(name);
         if (!"LEIYU".equals(canonical)) return name;
         try {
             Object[] constants = Class.forName("com.tearhpi.immortal.profession.Profession").getEnumConstants();
             for (Object value : constants) if (((Enum<?>) value).name().equals(canonical)) return canonical;
-            for (Object value : constants) if (((Enum<?>) value).name().equals(LEGACY)) return LEGACY;
+            for (Object value : constants) if (((Enum<?>) value).name().equals(LEGACY_BACKEND_ENUM)) return LEGACY_BACKEND_ENUM;
         } catch (ReflectiveOperationException ignored) { }
         return canonical;
     }

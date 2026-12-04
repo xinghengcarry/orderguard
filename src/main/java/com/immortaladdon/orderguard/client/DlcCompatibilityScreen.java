@@ -60,9 +60,9 @@ public final class DlcCompatibilityScreen extends OrderGuardScreen {
         button(Math.round(w.centerX()) - 112, y, 72, details ? "收起详情" : "查看详情", () -> { details = !details; page = 0; layout(window()); });
         button(Math.round(w.centerX()) - 36, y, 72, "打开报告", () -> {
             try {
-                view.writeReport(CompatReport.path());
-                Util.getPlatform().openFile(CompatReport.path().toFile());
-            } catch (Exception failure) { status = "打开失败，报告位于 logs/orderguard-compatibility.json"; OrderGuardMod.LOG.warn("[序衡] 打开兼容报告失败", failure); }
+                java.nio.file.Path exported = view.exportReport(CompatReport.path());
+                Util.getPlatform().openFile(exported.toFile());
+            } catch (Exception failure) { status = "报告打开失败，请查看日志中的具体原因"; OrderGuardMod.LOG.warn("[序衡] 打开兼容报告失败", failure); }
             layout(window());
         }).active = view.result().ready() && view.result().enabled();
         button(Math.round(w.centerX()) + 40, y, 72, "知道了", this::onClose);

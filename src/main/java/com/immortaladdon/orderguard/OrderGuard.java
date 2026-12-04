@@ -1,414 +1,327 @@
 package com.immortaladdon.orderguard;
 
 import com.immortaladdon.orderguard.layout.Entry;
-import com.immortaladdon.orderguard.net.LayoutPayload;
 import com.immortaladdon.orderguard.layout.Fingerprint;
 import com.immortaladdon.orderguard.layout.Snapshot;
+import com.immortaladdon.orderguard.net.LayoutPayload;
 import com.immortaladdon.orderguard.report.LateInjections;
+import com.immortaladdon.orderguard.report.LayoutIssue;
 import com.immortaladdon.orderguard.report.OrderReport;
 import com.immortaladdon.orderguard.report.TableResult;
-import com.immortaladdon.orderguard.report.LayoutIssue;
-import com.immortaladdon.orderguard.table.Baseline;
-import com.immortaladdon.orderguard.table.ManagedTable;
-import com.immortaladdon.orderguard.table.Tables;
-import com.immortaladdon.orderguard.runtime.Normalization;
+import com.immortaladdon.orderguard.runtime.FailureCode;
 import com.immortaladdon.orderguard.runtime.HostAlignment;
+import com.immortaladdon.orderguard.runtime.Normalization;
+import com.immortaladdon.orderguard.runtime.OperationOutcome;
 import com.immortaladdon.orderguard.runtime.TableOperations;
 import com.immortaladdon.orderguard.sort.DlcCatalog;
 import com.immortaladdon.orderguard.sort.DlcGroup;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
+import com.immortaladdon.orderguard.table.Baseline;
+import com.immortaladdon.orderguard.table.ManagedTable;
+import com.immortaladdon.orderguard.table.Tables;
+import java.util.*;
 
 /**
- * 同步门面：维护冻结布局、发布报告并为命令、网络和界面提供一致的读取边界。
- * 表规划/写入由 Normalization 和 HostAlignment 执行，不在门面中维护第二套规则。
- *
- * <p>幂等：对已经规范顺序的表再跑一次是空操作（moved=0），所以可以在
- * commonSetup / loadComplete / serverAboutToStart 各跑一次。</p>
+ * Cross-table mutation coordinator. Forge lifecycle and enqueued network work
+ * enter this monitor; a table monitor alone is not a batch transaction lock.
+ * A completed operation publishes one immutable LayoutState for every reader.
+ * Report I/O remains within this boundary so an old report cannot overtake a new one.
  */
 public final class OrderGuard {
-    private static final LinkedHashMap<String, TableResult> RESULTS = new LinkedHashMap<>();
-    private static final LinkedHashMap<String, List<String>> FROZEN = new LinkedHashMap<>();
-    private static volatile String fingerprint = "og1-pending";
-    private static volatile String label = "og1[启动中]";
-    private static volatile String lastPass = "boot";
-    private static volatile boolean degraded;
-    private static volatile boolean driftNotified;
-    private static volatile AdoptOutcome lastAdopt;
-    private static volatile LayoutIssue issue;
-    private static volatile String incident = "";
-    private static volatile boolean serverActive;
-    private static long generation;
+    private static volatile LayoutState published = LayoutState.initial();
+    private OrderGuard() { }
 
     public static final class LayoutLockedException extends IllegalStateException {
         public LayoutLockedException() { super("世界已经开始加载，布局只能在下次启动前修改"); }
     }
 
-    public static synchronized void sealServerLayout() { serverActive = true; }
-    public static synchronized void releaseServerLayout() { serverActive = false; }
-    public static boolean serverActive() { return serverActive; }
-    public static synchronized LayoutIssue issue() { return issue; }
-    public static synchronized long generation() { return generation; }
-    public static synchronized boolean canRestoreLocal(long expectedGeneration) {
-        return !serverActive && generation == expectedGeneration;
+    public static LayoutState state() { return published; }
+    /** Validate the real tables first; callers then consume this single revision. */
+    public static synchronized LayoutState checkedState() { drifted(); return published; }
+    public static synchronized void sealServerLayout() {
+        var next = published.next(published.phase(), published.operationId());
+        next.serverActive = true; published = next.build();
+    }
+    public static synchronized void releaseServerLayout() {
+        var next = published.next(published.phase(), published.operationId());
+        next.serverActive = false; published = next.build();
+    }
+    public static boolean serverActive() { return published.serverActive(); }
+    public static LayoutIssue issue() { return published.issue(); }
+    public static long generation() { return published.layoutGeneration(); }
+    public static synchronized boolean canRestoreLocal(long generation) {
+        return !published.serverActive() && published.layoutGeneration() == generation;
+    }
+    public static synchronized boolean matches(LayoutState.Token token) {
+        return token != null && published.operationId() == token.operationId()
+                && published.layoutGeneration() == token.layoutGeneration();
+    }
+    public static synchronized boolean canRestoreLocal(LayoutState.Token token) {
+        return !published.serverActive() && matches(token);
+    }
+    /** Only asynchronous/session work reserves a token; synchronous mutations need no extra guard. */
+    public static synchronized LayoutState.Token beginOperation(String phase) {
+        published = published.next(phase, published.operationId() + 1).build();
+        return published.token();
     }
 
-    private OrderGuard() {
+    private static LayoutState.CoreProfile coreProfile() {
+        return new LayoutState.CoreProfile(Baseline.profileId(), Baseline.coreVersion(), Baseline.source(),
+                Baseline.error(), Baseline.signatures());
+    }
+    private static Map<String, OperationOutcome.TableSummary> summaries(Map<String, TableResult> results) {
+        Map<String, OperationOutcome.TableSummary> values = new LinkedHashMap<>();
+        results.forEach((id, result) -> values.put(id, OperationOutcome.TableSummary.of(result)));
+        return values;
+    }
+    private static LayoutIssue issue(FailureCode code, String phase, String table, String message,
+                                     List<String> frozen, List<String> observed) {
+        return new LayoutIssue(code.legacyCode(), phase, table, message, frozen, observed, code.name());
+    }
+    private static void attachIssue(LayoutState.Builder next, LayoutIssue finding) {
+        if (next.issue != null) return;
+        next.issue = finding;
+        if (OrderGuardMod.config().writeReport) next.incident = OrderReport.incidentReference(next.operationId);
+    }
+    private static void publish(LayoutState.Builder next, boolean report, boolean adopt) {
+        LayoutState previous = published;
+        next.lateInjections = LateInjections.accumulated();
+        published = next.build();
+        if (!report) return;
+        if (published.issue() != null && !published.incident().isBlank()
+                && !published.incident().equals(previous.incident()))
+            OrderReport.writeIncident(published, OrderGuardMod.config());
+        if (adopt) OrderReport.writeAdopt(published, OrderGuardMod.config());
+        else OrderReport.write(published, OrderGuardMod.config());
     }
 
-    /** 启动排序准备失败时清除旧布局，不能继续下发上一阶段的成功结果。 */
-    public static synchronized void preparationFailed(String passName, Throwable failure) {
+    /** A preparation failure cannot advertise the previous successful layout as current. */
+    public static synchronized void preparationFailed(String phase, Throwable failure) {
+        var before = published;
+        var next = before.next(phase, before.operationId() + 1);
+        next.coreProfile = coreProfile();
+        FailureCode code = Baseline.error() == null ? FailureCode.PREPARATION_FAILED : Baseline.failureCode();
         TableResult result = new TableResult(Baseline.error() == null ? "dlcOrder" : "coreProfile", "canonical");
-        result.status = "FAILED";
-        result.error = TableOperations.describe(failure);
-        RESULTS.clear();
-        RESULTS.put(result.table, result);
-        FROZEN.clear();
+        result.status = "FAILED"; result.error = TableOperations.describe(failure);
+        result.failureCode = code; result.failureStage = "preparation";
+        next.tables = summaries(Map.of(result.table, result)); next.frozen = Map.of();
+        next.status = LayoutState.Status.FAILED; next.lastAdopt = null;
+        next.fingerprint = "og1-unavailable"; next.label = "og1[排序准备失败]";
+        next.outcome = OperationOutcome.from(before.layoutGeneration(), next.operationId,
+                Map.of(result.table, result), true, true, code);
+        next.issue = null; next.incident = "";
+        attachIssue(next, issue(code, phase, result.table, result.error, List.of(), List.of()));
         LateInjections.reset();
-        degraded = true;
-        driftNotified = false;
-        lastAdopt = null;
-        lastPass = passName;
-        fingerprint = "og1-unavailable";
-        label = "og1[排序准备失败]";
-        recordIssue(new LayoutIssue(Baseline.error() == null ? "PREPARATION_FAILED"
-                : Baseline.error().contains("不支持的核心") ? "CORE_UNSUPPORTED" : "CORE_READ_FAILED",
-                passName, result.table, result.error, List.of(), List.of()));
-        OrderGuardMod.LOG.error("[序衡] {} 排序准备失败，停止布局同步：{}", passName, result.error);
-        if (OrderGuardMod.config().writeReport) {
-            OrderReport.write(passName, RESULTS, label, fingerprint, OrderGuardMod.config());
-        }
+        publish(next, OrderGuardMod.config().writeReport, false);
+        OrderGuardMod.LOG.error("[序衡] {} 排序准备失败，停止布局同步：{}", phase, result.error);
     }
 
-    /**
-     * 归一所有表。
-     *
-     * @param passName 阶段名（commonSetup / loadComplete / serverStart / command / watchdog）
-     * @param write    是否允许写回
-     */
-    public static synchronized void normalize(String passName, boolean write) {
-        if (write && serverActive) throw new LayoutLockedException();
+    public static synchronized void normalize(String phase, boolean write) {
+        if (write && published.serverActive()) throw new LayoutLockedException();
         try { Baseline.retryTransientRead(); Baseline.load(); }
         catch (RuntimeException failure) {
-            if (write) preparationFailed(passName, failure);
-            else if (OrderGuardMod.config().writeReport) {
-                TableResult audit=new TableResult("coreProfile","audit");audit.status="FAILED";
-                audit.error=TableOperations.describe(failure);
-                OrderReport.write(passName, java.util.Map.of(audit.table,audit), label, fingerprint, OrderGuardMod.config());
+            if (write) preparationFailed(phase, failure);
+            else {
+                var next = published.next(phase, published.operationId() + 1);
+                next.coreProfile = coreProfile();
+                TableResult result = new TableResult("coreProfile", "audit");
+                result.status = "FAILED"; result.error = TableOperations.describe(failure);
+                result.failureCode = Baseline.failureCode(); result.failureStage = "baseline";
+                next.tables = summaries(Map.of(result.table, result));
+                next.outcome = OperationOutcome.from(published.layoutGeneration(), next.operationId,
+                        Map.of(result.table, result), true, true, result.failureCode);
+                // An unreadable authoritative baseline leaves the current layout unverified.
+                next.status = LayoutState.Status.FAILED;
+                attachIssue(next, issue(result.failureCode, phase, result.table, result.error, List.of(), List.of()));
+                publish(next, OrderGuardMod.config().writeReport, false);
             }
             return;
         }
+        var before = published;
+        long operation = before.operationId() + 1;
         OrderGuardConfig config = OrderGuardMod.config();
-        Normalization.Result run = Normalization.run(Tables.all(), config, write);
-        var nextResults = run.tables();
-        var nextFrozen = run.frozen();
-        boolean nextDegraded = run.failed();
-        // /report 是审计：不能用当前漂移后的顺序替换冻结基准或清除失败状态。
+        Normalization.Result run = Normalization.run(Tables.all(), config, write, before.layoutGeneration(), operation);
+        var next = before.next(phase, operation);
+        next.coreProfile = coreProfile(); next.tables = summaries(run.tables()); next.outcome = run.outcome();
         if (write) {
-            lastPass = passName;
-            RESULTS.clear();
-            RESULTS.putAll(nextResults);
-            FROZEN.clear();
-            FROZEN.putAll(nextFrozen);
-            degraded = nextDegraded;
-            driftNotified = false;
-            fingerprint = nextDegraded ? "og1-unavailable" : Fingerprint.hash(new LinkedHashMap<>(nextFrozen));
-            label = nextDegraded ? "og1[归一失败]" : Fingerprint.label(new LinkedHashMap<>(nextFrozen), fingerprint);
-            lastAdopt = null;
-            if (!nextDegraded) { issue=null; generation++; }
-            else {
-                TableResult failed=nextResults.values().stream().filter(r->"FAILED".equals(r.status)).findFirst().orElseThrow();
-                String error=failed.error == null ? "表无法安全准备" : failed.error;
-                String code=error.contains("恢复失败") ? "ROLLBACK_FAILED" : !failed.duplicates.isEmpty() ? "DUPLICATE_KEY"
-                        : error.contains("预检后发生变化") ? "SNAPSHOT_CHANGED" : "NORMALIZATION_FAILED";
-                recordIssue(new LayoutIssue(code,passName,failed.table,error,failed.before,failed.after));
+            next.frozen = run.frozen(); next.lastAdopt = null;
+            next.status = run.failed() ? LayoutState.Status.FAILED : run.frozen().isEmpty()
+                    ? LayoutState.Status.AUDIT_ONLY : LayoutState.Status.READY;
+            next.fingerprint = run.failed() ? "og1-unavailable" : Fingerprint.hash(new LinkedHashMap<>(run.frozen()));
+            next.label = run.failed() ? "og1[归一失败]" : Fingerprint.label(new LinkedHashMap<>(run.frozen()), next.fingerprint);
+            if (!run.failed()) {
+                next.issue = null; next.incident = "";
+                if (!run.frozen().isEmpty()) next.layoutGeneration++;
+            } else {
+                TableResult failed = run.tables().values().stream().filter(value -> "FAILED".equals(value.status)).findFirst().orElseThrow();
+                attachIssue(next, issue(run.outcome().code(), phase, failed.table,
+                        failed.error == null ? "表无法安全准备" : failed.error, failed.before, failed.after));
             }
+        } else if (run.failed() && before.status() != LayoutState.Status.PREPARING) {
+            // Audits never replace the frozen baseline. A failed read cannot attest that it is healthy.
+            next.status = LayoutState.Status.FAILED;
+            TableResult failed = run.tables().values().stream().filter(value -> "FAILED".equals(value.status)).findFirst().orElseThrow();
+            attachIssue(next, issue(run.outcome().code(), phase, failed.table,
+                    failed.error == null ? "只读校验失败" : failed.error, failed.before, failed.after));
         }
-
-        OrderGuardMod.LOG.info("[序衡] {} 阶段{}：{}", passName,
-                write ? nextDegraded ? "归一失败" : "归一完成" : "审计完成", label);
-        for (TableResult result : nextResults.values()) {
+        if (write || "commonSetup".equals(phase)) LateInjections.inspect(phase, run.tables());
+        publish(next, config.writeReport, false);
+        OrderGuardMod.LOG.info("[序衡] {} 阶段{}：{}", phase,
+                write ? run.failed() ? "归一失败" : "归一完成" : "审计完成", next.label);
+        for (TableResult result : run.tables().values()) {
             OrderGuardMod.LOG.info("[序衡]   {}", result.summary());
-            for (String note : result.notes) {
-                OrderGuardMod.LOG.info("[序衡]     · {}", note);
-            }
-            if (result.error != null) {
-                OrderGuardMod.LOG.error("[序衡]     ! {}", result.error);
-            }
-        }
-        // 迟到注入：只在与上一次归一的元素集合之间比较，不参与排序、不影响指纹。
-        // 放在摘要之后报，免得被四张表的常规输出淹掉。
-        if (write || "commonSetup".equals(passName)) {
-            LateInjections.inspect(passName, nextResults);
-        }
-        if (nextDegraded) {
-            OrderGuardMod.LOG.error("[序衡] 有表归一失败，本端布局可能与对端不一致（详见 {}）",
-                    OrderReport.reportPath());
-        }
-        if (config.writeReport) {
-            OrderReport.write(passName, nextResults, label, fingerprint, config);
+            for (String note : result.notes) OrderGuardMod.LOG.info("[序衡]     · {}", note);
+            if (result.error != null) OrderGuardMod.LOG.error("[序衡]     ! {}", result.error);
         }
     }
 
-    /**
-     * 运行期漂移检测：只读不写。
-     *
-     * @return true 表示表在冻结之后被人改过
-     */
+    /** Watchdog diagnoses actual tables; it never repairs them or replaces a frozen baseline. */
     public static synchronized boolean drifted() {
-        if (FROZEN.isEmpty()) {
-            return false;
-        }
-        if (driftNotified) return true;
+        var before = published;
+        if (before.frozen().isEmpty()) return false;
+        if (before.drifted()) return true;
         for (ManagedTable table : Tables.all()) {
-            List<String> frozen = FROZEN.get(table.id());
-            if (frozen == null) {
-                continue;
-            }
-            List<String> current;
+            List<String> frozen = before.frozen().get(table.id());
+            if (frozen == null) continue;
+            List<String> observed;
             boolean structureChanged = false;
-            String readError = null;
+            String error = null;
             try {
                 Snapshot snapshot = table.snapshot(false, new ArrayList<>());
-                current = snapshot.keys();
-                structureChanged = !TableOperations.contiguous(table.id(), snapshot);
+                observed = snapshot.keys(); structureChanged = !TableOperations.contiguous(table.id(), snapshot);
             } catch (Throwable failure) {
-                current = List.of();
-                structureChanged = true;
-                readError = TableOperations.describe(failure);
+                observed = List.of(); structureChanged = true; error = TableOperations.describe(failure);
             }
-            if (structureChanged || !current.equals(frozen)) {
-                if (!driftNotified) {
-                    driftNotified = true;
-                    OrderGuardMod.LOG.warn("[序衡] 运行期检测到 {} 顺序被改动（冻结 {} 条 / 当前 {} 条）",
-                            table.id(), frozen.size(), current.size());
-                    String code = readError != null ? "READ_FAILED" : structureChanged ? "DRIFT_STRUCTURE"
-                            : current.size() > frozen.size() && current.subList(0,frozen.size()).equals(frozen)
-                            ? "DRIFT_APPEND" : "DRIFT_REORDER";
-                    recordIssue(new LayoutIssue(code,lastPass,table.id(),readError != null ? readError
-                            : "冻结 " + frozen.size() + " 条，当前 " + current.size() + " 条；布局未被自动重排",frozen,current));
-                }
+            if (structureChanged || !observed.equals(frozen)) {
+                // A failed operation already owns the retained incident and suppresses
+                // payloads. A watchdog read must not replace that failure or create a
+                // new operation on every tick while inspecting the same failed scene.
+                if (before.degraded()) return true;
+                FailureCode code = error != null ? FailureCode.READ_FAILED : structureChanged ? FailureCode.DRIFT_STRUCTURE
+                        : observed.size() > frozen.size() && observed.subList(0, frozen.size()).equals(frozen)
+                        ? FailureCode.DRIFT_APPEND : FailureCode.DRIFT_REORDER;
+                var next = before.next("watchdog", before.operationId() + 1);
+                next.status = before.degraded() ? LayoutState.Status.FAILED : LayoutState.Status.DRIFTED;
+                next.outcome = new OperationOutcome(before.layoutGeneration(), next.operationId,
+                        OperationOutcome.Status.PREFLIGHT_FAILED, code, false, before.tables());
+                attachIssue(next, issue(code, before.phase(), table.id(), error == null
+                        ? "冻结 " + frozen.size() + " 条，当前 " + observed.size() + " 条；布局未被自动重排" : error,
+                        frozen, observed));
+                publish(next, OrderGuardMod.config().writeReport, false);
+                OrderGuardMod.LOG.warn("[序衡] 运行期检测到 {} 顺序被改动（冻结 {} 条 / 当前 {} 条）", table.id(), frozen.size(), observed.size());
                 return true;
             }
         }
         return false;
     }
 
-    private static void recordIssue(LayoutIssue finding) {
-        if (issue != null) return;
-        issue=finding;
-        if (OrderGuardMod.config().writeReport)
-            incident=OrderReport.writeIncident(RESULTS,label,fingerprint,OrderGuardMod.config());
-    }
-
-    public static synchronized java.util.Map<String,Object> health() {
-        LinkedHashMap<String,Object> state=new LinkedHashMap<>();
-        state.put("state",degraded ? "FAILED" : driftNotified ? "DRIFTED" : "og1-pending".equals(fingerprint)
-                ? "PREPARING" : FROZEN.isEmpty() ? "AUDIT_ONLY" : "READY");
-        state.put("generation",generation);state.put("phase",lastPass);state.put("serverActive",serverActive);
-        state.put("frozenFingerprint",fingerprint);state.put("frozenTables",new LinkedHashMap<>(FROZEN));
-        if(issue!=null)state.put("issue",issue.details());
-        if(!incident.isBlank())state.put("lastIncident",incident);
-        return java.util.Collections.unmodifiableMap(state);
-    }
-
-    /** 只读检查可在登录协商和最终进入世界两处调用，不在登录期补表或排序。 */
+    public static Map<String, Object> health() { return published.health(); }
     public static synchronized String loginRejection() {
-        if (!degraded) drifted();
-        if (degraded || driftNotified) return "服务端「序衡」布局不可用："
-                + (issue == null ? "NORMALIZATION_FAILED" : issue.summary())
-                + "\n请服主查看 logs/orderguard-report.json"
-                + (incident.isBlank() ? "。" : " 与 " + incident + "。");
-        if ("og1-pending".equals(fingerprint)) return "服务端「序衡」仍在准备布局（PREPARING），请稍后重试。";
+        if (!published.degraded()) drifted();
+        LayoutState view = published;
+        if (view.degraded() || view.drifted()) return "服务端「序衡」布局不可用："
+                + (view.issue() == null ? "NORMALIZATION_FAILED" : view.issue().summary())
+                + "\n请服主查看 logs/orderguard-report.json" + (view.incident().isBlank() ? "。" : " 与 " + view.incident() + "。");
+        if (view.status() == LayoutState.Status.PREPARING) return "服务端「序衡」仍在准备布局（PREPARING），请稍后重试。";
         return null;
     }
-
-    public static String fingerprint() {
-        return fingerprint;
-    }
-
-    public static String label() {
-        return label;
-    }
-
-    public static String lastPass() {
-        return lastPass;
-    }
-
-    public static boolean degraded() {
-        return degraded;
-    }
-
-    public static synchronized List<TableResult> results() {
-        return RESULTS.values().stream().map(TableResult::copy).toList();
-    }
-
-    public static synchronized TableResult result(String table) {
-        TableResult result = RESULTS.get(table);
-        return result == null ? null : result.copy();
-    }
-
-    public static synchronized LinkedHashMap<String, List<String>> frozen() {
-        return new LinkedHashMap<>(FROZEN);
-    }
-
-    /** 布局、标签、指纹在同一把锁下抓取，登录缓存不会拼出不同轮次的数据。 */
-    public static synchronized LayoutPayload payload() {
-        if (degraded || FROZEN.isEmpty() || drifted()) {
-            return null;
-        }
-        return LayoutPayload.of(new LinkedHashMap<>(FROZEN), label, fingerprint);
-    }
-
+    public static String fingerprint() { return published.fingerprint(); }
+    public static String label() { return published.label(); }
+    public static String lastPass() { return published.phase(); }
+    public static boolean degraded() { return published.degraded(); }
+    public static List<TableResult> results() { return published.results(); }
+    public static TableResult result(String table) { return published.result(table); }
+    public static LinkedHashMap<String, List<String>> frozen() { return new LinkedHashMap<>(published.frozen()); }
+    public static synchronized LayoutPayload payload() { return checkedState().payload(); }
     public static synchronized void clearAdopt() {
-        lastAdopt = null;
+        var next = published.next(published.phase(), published.operationId() + 1);
+        next.lastAdopt = null; published = next.build();
     }
-
-    /** 菜单需要两张表的同一轮快照；读取失败交给界面明确显示。 */
-    public static synchronized java.util.Map<String, Snapshot> sortSnapshots() {
-        LinkedHashMap<String, Snapshot> out = new LinkedHashMap<>();
-        for (String id : List.of("profession", "talent")) {
-            out.put(id, Tables.byId(id).snapshot(false, new ArrayList<>()));
-        }
-        return java.util.Collections.unmodifiableMap(out);
+    public static synchronized Map<String, Snapshot> sortSnapshots() {
+        Map<String, Snapshot> result = new LinkedHashMap<>();
+        for (String id : List.of("profession", "talent")) result.put(id, Tables.byId(id).snapshot(false, new ArrayList<>()));
+        return Collections.unmodifiableMap(result);
     }
-
-    /** 读取边界集中在门面；目录分组本身只消费这一轮快照。 */
     public static synchronized List<DlcGroup> catalog() {
         return DlcCatalog.from(sortSnapshots(), Baseline.of("profession"), Baseline.of("talent"));
     }
-
-    /** 命令 /dump 用：当前序号表。 */
     public static synchronized List<String> dump(String table) {
         ManagedTable managed = Tables.byId(table);
-        if (managed == null) {
-            return List.of();
-        }
-        List<String> out = new ArrayList<>();
-        List<Entry> entries;
+        if (managed == null) return List.of();
+        List<String> result = new ArrayList<>();
         try {
-            entries = managed.snapshot(false, new ArrayList<>()).entries;
-        } catch (Throwable failure) {
-            return List.of("读取失败：" + failure.getMessage());
-        }
-        for (int i = 0; i < entries.size(); i++) {
-            Entry entry = entries.get(i);
-            out.add(String.format("%3d  %s", i, entry.key));
-        }
-        return out;
+            List<Entry> entries = managed.snapshot(false, new ArrayList<>()).entries;
+            for (int i = 0; i < entries.size(); i++) result.add(String.format("%3d  %s", i, entries.get(i).key));
+        } catch (Throwable failure) { return List.of("读取失败：" + failure.getMessage()); }
+        return result;
     }
 
-    // ------------------------------------------------------------ 联机跟随主机
-
-    /**
-     * 客机进服时按主机下发的布局重排自己（需求 2 的核心）。
-     *
-     * <p>时机是 <b>登录阶段</b>（{@code NetworkEvent.LoginPayloadEvent}），早于任何世界数据进来，
-     * 所以不需要担心「先收到一个错位序号再纠正」。规则见
-     * {@link com.immortaladdon.orderguard.layout.LayoutPlanner#planAgainstRemote}：
-     * 共同元素逐位跟主机走，本地独有元素追加到表尾。</p>
-     *
-     * <p>重排后冻结布局与指纹都换成对齐后的实际值，看门狗不会把这次改动当成「被外部篡改」。</p>
-     */
+    public static synchronized AdoptOutcome adoptFromHost(LayoutPayload payload, LayoutState.Token token) {
+        if (!matches(token)) return new AdoptOutcome(false, false, payload, published.label(), published.fingerprint(),
+                List.of(), List.of(), List.of("过期连接的布局处理已取消（STALE_OPERATION）"), true);
+        return adopt(payload, token.operationId());
+    }
     public static synchronized AdoptOutcome adoptFromHost(LayoutPayload payload) {
+        return adopt(payload, published.operationId() + 1);
+    }
+    private static AdoptOutcome adopt(LayoutPayload payload, long operation) {
         OrderGuardConfig config = OrderGuardMod.config();
-        if (!config.enabled || !config.reorder || !config.adoptHostLayout) {
-            AdoptOutcome outcome = AdoptOutcome.skipped(payload, "adoptHostLayout=false 或序衡已禁用，未对齐主机布局");
-            lastAdopt = outcome;
-            OrderGuardMod.LOG.info("[序衡] {}（本端保持本地布局 {}）", outcome.message(), label);
-            return outcome;
+        var before = published;
+        var next = before.next("hostAdopt", operation);
+        if (!config.enabled || !config.reorder || !config.adoptHostLayout || payload.tables.isEmpty()) {
+            AdoptOutcome outcome = AdoptOutcome.skipped(payload, payload.tables.isEmpty()
+                    ? "主机没有下发布局（对端未装序衡或版本过旧）" : "adoptHostLayout=false 或序衡已禁用，未对齐主机布局");
+            next.lastAdopt = outcome; publish(next, config.writeReport, true); return outcome;
         }
-        if (payload.tables.isEmpty()) {
-            AdoptOutcome outcome = AdoptOutcome.skipped(payload, "主机没有下发布局（对端未装序衡或版本过旧）");
-            lastAdopt = outcome;
-            OrderGuardMod.LOG.warn("[序衡] {}", outcome.message());
-            return outcome;
+        if (before.serverActive()) {
+            boolean same = !before.degraded() && !drifted() && published.fingerprint().equals(payload.fingerprint)
+                    && published.frozen().equals(payload.tables);
+            before = published; next = before.next("hostAdopt", operation);
+            AdoptOutcome outcome = new AdoptOutcome(same, false, payload, before.label(), before.fingerprint(), List.of(), List.of(),
+                    List.of(same ? "集成服共享已验证布局，无需再次写表" : "活动世界不能采用不同的主机布局"), !same);
+            next.lastAdopt = outcome; publish(next, config.writeReport, true); return outcome;
         }
-
-        if (serverActive) {
-            boolean same=!degraded && !drifted() && fingerprint.equals(payload.fingerprint) && FROZEN.equals(payload.tables);
-            AdoptOutcome outcome=new AdoptOutcome(same,false,payload,label,fingerprint,List.of(),List.of(),
-                    List.of(same ? "集成服共享已验证布局，无需再次写表" : "活动世界不能采用不同的主机布局"),!same);
-            lastAdopt=outcome;
-            if (config.writeReport) OrderReport.writeAdopt(RESULTS,label,fingerprint,config,outcome);
-            return outcome;
-        }
-
         try { Baseline.load(); }
         catch (RuntimeException failure) {
             preparationFailed("hostAdopt", failure);
-            AdoptOutcome outcome = new AdoptOutcome(false, false, payload, label, fingerprint,
-                    List.of(), List.of(), List.of(failure.getMessage()), true);
-            lastAdopt = outcome;
-            if (config.writeReport) OrderReport.writeAdopt(RESULTS, label, fingerprint, config, outcome);
-            return outcome;
+            var failed = published.next("hostAdopt", published.operationId());
+            AdoptOutcome outcome = new AdoptOutcome(false, false, payload, failed.label, failed.fingerprint,
+                    List.of(), List.of(), List.of(failure.getMessage() == null ? failure.toString() : failure.getMessage()), true);
+            failed.lastAdopt = outcome; publish(failed, config.writeReport, true); return outcome;
         }
-        HostAlignment.Result run = HostAlignment.run(Tables.all(), config, payload.tables);
-        var applied = run.applied();
-        var results = run.tables();
-        var missing = run.missing();
-        var extra = run.extra();
-        var notes = run.notes();
-        boolean failed = run.failed();
+        HostAlignment.Result run = HostAlignment.run(Tables.all(), config, payload.tables, before.layoutGeneration(), operation);
+        next.coreProfile = coreProfile(); next.outcome = run.outcome();
         if (run.preflightFailed()) {
-            AdoptOutcome outcome = new AdoptOutcome(false, false, payload, label, fingerprint,
-                    missing, extra, notes, true);
-            lastAdopt = outcome;
-            OrderGuardMod.LOG.error("[序衡] 主机布局核验失败，未改写任何表：{}", outcome.message());
-            if (config.writeReport) OrderReport.writeAdopt(RESULTS, label, fingerprint, config, outcome);
-            return outcome;
+            // No write occurred: retain the healthy prior layout, record only this failed operation.
+            AdoptOutcome outcome = new AdoptOutcome(false, false, payload, before.label(), before.fingerprint(),
+                    run.missing(), run.extra(), run.notes(), true);
+            next.lastAdopt = outcome; publish(next, config.writeReport, true); return outcome;
         }
-        if (!applied.isEmpty()) {
-            FROZEN.putAll(applied);
-            LinkedHashMap<String, List<String>> enforced = new LinkedHashMap<>(FROZEN);
-            fingerprint = Fingerprint.hash(enforced);
-            label = Fingerprint.label(enforced, fingerprint);
-            driftNotified = false;
+        Map<String, OperationOutcome.TableSummary> tables = new LinkedHashMap<>(before.tables());
+        tables.putAll(summaries(run.tables())); next.tables = tables;
+        if (!run.failed()) {
+            LinkedHashMap<String, List<String>> frozen = new LinkedHashMap<>(before.frozen());
+            frozen.putAll(run.applied()); next.frozen = frozen;
+            next.fingerprint = Fingerprint.hash(frozen); next.label = Fingerprint.label(frozen, next.fingerprint);
+            next.status = frozen.isEmpty() ? LayoutState.Status.AUDIT_ONLY : LayoutState.Status.READY;
+            next.issue = null; next.incident = "";
+            if (!frozen.isEmpty()) next.layoutGeneration++;
+        } else {
+            // Retain last known frozen identity only as evidence; FAILED suppresses all payload publication.
+            next.status = LayoutState.Status.FAILED;
+            TableResult failed = run.tables().values().stream().filter(value -> "FAILED".equals(value.status)).findFirst().orElse(null);
+            attachIssue(next, issue(run.outcome().code(), "hostAdopt", failed == null ? "" : failed.table,
+                    failed == null ? String.join("；", run.notes()) : failed.error,
+                    failed == null ? List.of() : failed.before, failed == null ? List.of() : failed.after));
         }
-        degraded = failed;
-        RESULTS.putAll(results);
-        if (!failed) { issue=null; generation++; }
-
-        boolean aligned = !failed && fingerprint.equals(payload.fingerprint);
-        AdoptOutcome outcome = new AdoptOutcome(aligned, false, payload, label, fingerprint,
-                List.copyOf(missing), List.copyOf(extra), List.copyOf(notes), failed);
-        lastAdopt = outcome;
-
-        OrderGuardMod.LOG.info("[序衡] 主机布局处理结果：本端 {} ← 主机 {}", label, payload.label);
-        for (TableResult result : results.values()) {
-            OrderGuardMod.LOG.info("[序衡]   {}", result.summary());
-        }
-        if (!missing.isEmpty()) {
-            OrderGuardMod.LOG.warn("[序衡] 主机有、本端没有的元素 {} 条：{}", missing.size(), preview(missing));
-        }
-        if (!extra.isEmpty()) {
-            OrderGuardMod.LOG.warn("[序衡] 本端独有（主机没装）的元素 {} 条，已排到表尾：{}", extra.size(), preview(extra));
-        }
-        if (failed) {
-            OrderGuardMod.LOG.error("[序衡] 布局写入未完成，必须中止本次连接：{}", notes);
-        } else if (!aligned) {
-            OrderGuardMod.LOG.warn("[序衡] 主机元素的绝对序号已对齐，本端额外元素位于表尾；物品注册表仍由 Forge 校验");
-        }
-
-        // 对齐会整体替换元素集合，本次归一基线作废；否则下一次归一必然报一堆假「迟到注入」。
-        LateInjections.reset();
-        if (config.writeReport) {
-            OrderReport.writeAdopt(results, label, fingerprint, config, outcome);
-        }
+        boolean aligned = !run.failed() && next.fingerprint.equals(payload.fingerprint);
+        AdoptOutcome outcome = new AdoptOutcome(aligned, false, payload, next.label, next.fingerprint,
+                run.missing(), run.extra(), run.notes(), run.failed());
+        next.lastAdopt = outcome; LateInjections.reset(); publish(next, config.writeReport, true);
+        OrderGuardMod.LOG.info("[序衡] 主机布局处理结果：本端 {} ← 主机 {}", next.label, payload.label);
+        if (run.failed()) OrderGuardMod.LOG.error("[序衡] 布局写入未完成，必须中止本次连接：{}", run.notes());
         return outcome;
     }
-
-    private static String preview(List<String> keys) {
-        if (keys.size() <= 6) {
-            return String.join(", ", keys);
-        }
-        return String.join(", ", keys.stream().limit(6).toList()) + " …(共 " + keys.size() + ")";
-    }
-
-    public static AdoptOutcome lastAdopt() {
-        return lastAdopt;
-    }
+    public static AdoptOutcome lastAdopt() { return published.lastAdopt(); }
 
     /** 客机对齐结果。 */
     public static final class AdoptOutcome {
@@ -447,7 +360,7 @@ public final class OrderGuard {
         static AdoptOutcome skipped(LayoutPayload payload, String reason) {
             List<String> notes = new ArrayList<>();
             notes.add(reason);
-            return new AdoptOutcome(false, true, payload, OrderGuard.label, OrderGuard.fingerprint(),
+            return new AdoptOutcome(false, true, payload, OrderGuard.label(), OrderGuard.fingerprint(),
                     List.of(), List.of(), notes);
         }
 

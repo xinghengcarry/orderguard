@@ -3,6 +3,7 @@ package com.immortaladdon.orderguard.table;
 import com.immortaladdon.orderguard.OrderGuardMod;
 import com.immortaladdon.orderguard.core.CoreProfiles;
 import com.immortaladdon.orderguard.core.ForgeCoreSource;
+import com.immortaladdon.orderguard.runtime.FailureCode;
 import java.nio.file.Files;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -15,6 +16,7 @@ public final class Baseline {
     private static final Map<String, String> signatures = new LinkedHashMap<>();
     private static String source = "unknown";
     private static String error;
+    private static FailureCode failureCode = FailureCode.NONE;
     private static boolean transientReadFailure;
     private static int attempts;
 
@@ -39,7 +41,10 @@ public final class Baseline {
             selected = profile;
             error = null;
             transientReadFailure = false;
+            failureCode = FailureCode.NONE;
         } catch (Exception | LinkageError failure) {
+            failureCode = failure instanceof CoreProfiles.UnsupportedException
+                    ? FailureCode.CORE_PROFILE_UNSUPPORTED : FailureCode.BASELINE_READ_FAILED;
             transientReadFailure = failure instanceof java.io.IOException || failure instanceof java.io.UncheckedIOException;
             error = "核心基线识别失败，拒绝重排：" + failure.getMessage();
             OrderGuardMod.LOG.error("[序衡] {}；来源 {}；原始类指纹 {}", error, source, signatures);
@@ -62,6 +67,7 @@ public final class Baseline {
     public static synchronized String profileId() { return selected == null ? "unknown" : selected.id(); }
     public static synchronized String source() { return source; }
     public static synchronized String error() { return error; }
+    public static synchronized FailureCode failureCode() { return failureCode; }
     public static synchronized Map<String, String> signatures() {
         return Collections.unmodifiableMap(new LinkedHashMap<>(signatures));
     }

@@ -147,7 +147,7 @@ public final class NonInterferenceHarness {
         second.onWrite=()->{
             if(scenario.equals("foreign-add")) first.add("foreign");
             else if(scenario.equals("foreign-replace")) {
-                Entry old=first.entries.get(1);first.entries.set(1,new Entry(old.key,old.tieBreak,replacement,old.index,old.ordinal));
+                Entry old=first.entries.get(1);first.entries.set(1,new Entry(old.key,old.tieBreak,replacement,old.index,old.ordinal,old.metadata));
             } else first.cache=73;
             throw new IllegalStateException("external writer interleaved with later failure");
         };
@@ -290,7 +290,7 @@ public final class NonInterferenceHarness {
         public Snapshot snapshot(boolean caches,List<String> notes){reads++;onRead.run();return new Snapshot(entries,entries.size(),
                 caches?List.of(new SwitchCache(Fake.class,"cache",new int[]{cache})):List.of(),List.of(),trackContainer?entries:null);}
         public void apply(Snapshot before,List<Entry> ordered,List<String> notes){
-            writes++;entries=new ArrayList<>();for(Entry e:ordered)entries.add(new Entry(e.key,e.tieBreak,e.element,entries.size(),entries.size()));
+            writes++;entries=new ArrayList<>();for(Entry e:ordered)entries.add(new Entry(e.key,e.tieBreak,e.element,entries.size(),entries.size(),e.metadata));
             Runnable action=onWrite;onWrite=()->{};action.run();
         }
     }

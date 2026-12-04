@@ -12,6 +12,15 @@ import java.util.List;
 public record CompatResult(boolean ready, boolean enabled, boolean complete, String generatedAt,
                            List<String> extensions, List<CompatFinding> findings) {
     public CompatResult { extensions = List.copyOf(extensions); findings = List.copyOf(findings); }
+    /** Derived publication status; no second mutable scan state. */
+    public enum Status { PENDING, DISABLED, COMPLETE, PARTIAL, FAILED }
+    public Status status() {
+        if (!enabled) return Status.DISABLED;
+        if (!ready) return Status.PENDING;
+        if (complete) return Status.COMPLETE;
+        return findings.stream().anyMatch(f -> f.code().equals("MONITOR_FAILED") || f.code().equals("REPORT_WRITE"))
+                ? Status.FAILED : Status.PARTIAL;
+    }
     public static CompatResult pending() { return new CompatResult(false, true, false, "", List.of(), List.of()); }
     public long unresolved() { return findings.stream().filter(f -> f.needsNotice() && !f.repaired()).count(); }
     public long repaired() { return findings.stream().filter(f -> f.needsNotice() && f.repaired()).count(); }

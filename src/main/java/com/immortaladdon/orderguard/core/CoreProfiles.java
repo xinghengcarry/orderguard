@@ -19,6 +19,13 @@ public final class CoreProfiles {
     public static final List<String> TABLES = List.of("profession", "talent", "tags", "debuff");
     private CoreProfiles() { }
 
+    /** Typed selector rejection; display wording is never parsed for diagnostics. */
+    public static final class UnsupportedException extends IllegalStateException {
+        public UnsupportedException() {
+            super("不支持的核心类指纹组合；支持公测1.2-测试3、公测1.2j、武器内测3、公测1.3、公测1.3-hotfix1");
+        }
+    }
+
     public record Profile(String id, String coreVersion, Map<String, List<String>> tables) {
         public Profile {
             var copy = new LinkedHashMap<String, List<String>>();
@@ -46,7 +53,7 @@ public final class CoreProfiles {
                 match = entry;
             }
         }
-        if (match == null) throw new IllegalStateException("不支持的核心类指纹组合；支持公测1.2-测试3、公测1.2j、武器内测3、公测1.3");
+        if (match == null) throw new UnsupportedException();
         String id = match.get("id").getAsString();
         var root = read(match.get("resource").getAsString());
         Map<String, List<String>> tables = new LinkedHashMap<>();

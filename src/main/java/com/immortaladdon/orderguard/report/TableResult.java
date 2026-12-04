@@ -2,6 +2,7 @@ package com.immortaladdon.orderguard.report;
 
 import java.util.ArrayList;
 import java.util.List;
+import com.immortaladdon.orderguard.runtime.FailureCode;
 
 /** 单张表的归一结果（同时用于日志与报告）。 */
 public final class TableResult {
@@ -26,6 +27,8 @@ public final class TableResult {
     public boolean contentIntact = true;
     public final List<String> notes = new ArrayList<>();
     public String error;
+    public FailureCode failureCode = FailureCode.NONE;
+    public String failureStage = "";
 
     public TableResult(String table, String mode) {
         this.table = table;
@@ -45,6 +48,7 @@ public final class TableResult {
         copy.duplicates = List.copyOf(duplicates);
         copy.contentBefore = contentBefore; copy.contentAfter = contentAfter;
         copy.contentIntact = contentIntact; copy.error = error;
+        copy.failureCode = failureCode; copy.failureStage = failureStage;
         copy.notes.addAll(notes);
         return copy;
     }

@@ -61,7 +61,11 @@ public final class ProfessionHarness {
         System.out.println("[" + order + "] 归一后 : " + names(type));
         System.out.println("[" + order + "] byId   : " + byIdTable(type));
         for (String note : notes) {
-            System.out.println("[" + order + "]   · " + note);
+            if (note.startsWith("DLC switch 表扫描不可用：")) {
+                System.out.println("SKIP optional Forge DLC switch-map discovery [" + order + "]: " + note);
+            } else {
+                System.out.println("[" + order + "]   · " + note);
+            }
         }
         System.out.println("[" + order + "] 内容签名: " + contentBefore + " -> " + contentAfter
                 + (contentBefore.equals(contentAfter) ? "  一致（只改了顺序）" : "  不一致!"));

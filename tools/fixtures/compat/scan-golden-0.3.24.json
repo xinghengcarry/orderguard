@@ -1,0 +1,233 @@
+{
+  "schemaVersion": 1,
+  "status": "FROZEN_ORACLE",
+  "goldenCases": {
+    "archive-read-failure": {
+      "hooks": 0,
+      "complete": false,
+      "archives": 0,
+      "findings": [
+        {
+          "code": "ARCHIVE_SCAN:known-dlc",
+          "level": "WARNING",
+          "notice": true,
+          "review": false,
+          "repaired": false,
+          "sources": [
+            "known-dlc"
+          ]
+        }
+      ]
+    },
+    "chainable-modifier": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": [
+        {
+          "code": "REVIEW_MIXIN:fixture/Target:run()V:[left, right]",
+          "level": "INFO",
+          "notice": false,
+          "review": true,
+          "repaired": false,
+          "sources": [
+            "left",
+            "right"
+          ]
+        }
+      ]
+    },
+    "conditional-head-cancel": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": [
+        {
+          "code": "REVIEW_MIXIN:fixture/Target:run()V:[left, right]",
+          "level": "INFO",
+          "notice": false,
+          "review": true,
+          "repaired": false,
+          "sources": [
+            "left",
+            "right"
+          ]
+        }
+      ]
+    },
+    "inactive-config": {
+      "hooks": 0,
+      "complete": true,
+      "archives": 1,
+      "findings": []
+    },
+    "non-dlc-excluded": {
+      "hooks": 0,
+      "complete": true,
+      "archives": 0,
+      "findings": []
+    },
+    "ordinary-shared-inject": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": []
+    },
+    "overwrite": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": [
+        {
+          "code": "COMPETING_MIXIN:fixture/Target:run()V:[left, right]",
+          "level": "WARNING",
+          "notice": true,
+          "review": false,
+          "repaired": false,
+          "sources": [
+            "left",
+            "right"
+          ]
+        }
+      ]
+    },
+    "same-call-redirect": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": [
+        {
+          "code": "COMPETING_MIXIN:fixture/Target:run()V:[left, right]",
+          "level": "WARNING",
+          "notice": true,
+          "review": false,
+          "repaired": false,
+          "sources": [
+            "left",
+            "right"
+          ]
+        }
+      ]
+    },
+    "unconditional-head-cancel": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": [
+        {
+          "code": "COMPETING_MIXIN:fixture/Target:run()V:[left, right]",
+          "level": "WARNING",
+          "notice": true,
+          "review": false,
+          "repaired": false,
+          "sources": [
+            "left",
+            "right"
+          ]
+        }
+      ]
+    },
+    "unknown-plugin": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": [
+        {
+          "code": "REVIEW_MIXIN:fixture/Target:run()V:[left, right]",
+          "level": "INFO",
+          "notice": false,
+          "review": true,
+          "repaired": false,
+          "sources": [
+            "left",
+            "right"
+          ]
+        }
+      ]
+    },
+    "unknown-slices": {
+      "hooks": 2,
+      "complete": true,
+      "archives": 2,
+      "findings": [
+        {
+          "code": "REVIEW_MIXIN:fixture/Target:run()V:[left, right]",
+          "level": "INFO",
+          "notice": false,
+          "review": true,
+          "repaired": false,
+          "sources": [
+            "left",
+            "right"
+          ]
+        }
+      ]
+    }
+  },
+  "pluginHashContract": {
+    "com/immortaladdon/leiyu/compat/CompatMixinPlugin": {
+      "missingOwner": "plugin-controlled",
+      "wrongOwner": "plugin-controlled",
+      "wrongPlugin": "plugin-controlled",
+      "exactDualHash": "verified-election"
+    },
+    "com/immortaladdon/stellaraxis/compat/CompatMixinPlugin": {
+      "missingOwner": "plugin-controlled",
+      "wrongOwner": "plugin-controlled",
+      "wrongPlugin": "plugin-controlled",
+      "exactDualHash": "verified-election"
+    },
+    "com/immortaladdon/taiji/compat/CompatMixinPlugin": {
+      "missingOwner": "plugin-controlled",
+      "wrongOwner": "plugin-controlled",
+      "wrongPlugin": "plugin-controlled",
+      "exactDualHash": "verified-election"
+    },
+    "com/immortaladdon/thunderwalker/compat/CompatMixinPlugin": {
+      "missingOwner": "plugin-controlled",
+      "wrongOwner": "plugin-controlled",
+      "wrongPlugin": "plugin-controlled",
+      "exactDualHash": "verified-election"
+    }
+  },
+  "baselineReportPolicy": {
+    "complete": {
+      "ready": true,
+      "complete": true,
+      "enabled": true
+    },
+    "pending": {
+      "ready": false,
+      "complete": false,
+      "enabled": true
+    },
+    "disabled": {
+      "ready": true,
+      "complete": true,
+      "enabled": false
+    },
+    "failed": {
+      "enabled": true,
+      "complete": false,
+      "ready": true,
+      "finding": "MONITOR_FAILED"
+    },
+    "viewPendingPreservesComplete": true,
+    "viewDisabledPreservesComplete": true,
+    "viewPartialRejected": false,
+    "viewPartialPreservesComplete": false,
+    "sinkPendingRejected": false,
+    "sinkPendingPreservesComplete": false,
+    "sinkDisabledRejected": false,
+    "sinkDisabledPreservesComplete": false,
+    "immutablePublication": true
+  },
+  "provenance": {
+    "baselineVersion": "0.3.24",
+    "baselineSha256": "45664eac81a1a8b2d4054a533cf039f597ebd6bb4ac64ef7eaf80a797f6d68f3",
+    "capture": "phase0-20261204-r2 / compat golden-before baseline",
+    "capturedGoldenSha256": "ebd813c8891f0a8d3a7e9be2f13ad86ee6f8388545e655853085736a36c1a26e",
+    "capturedHarnessSha256": "33a63181701029113f2c8d689489de8b4ae233140ca250bac87287a84edb1114",
+    "captureScope": "Offline generated bytecode and report I/O; no Forge lifecycle/client/server/multiplayer run."
+  }
+}

@@ -1,4 +1,5 @@
 import com.immortaladdon.orderguard.sort.*;
+import com.immortaladdon.orderguard.client.presentation.SortMenuLayout;
 import com.immortaladdon.orderguard.layout.*;
 import java.util.*;
 

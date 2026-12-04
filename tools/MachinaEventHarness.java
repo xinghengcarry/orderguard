@@ -30,66 +30,80 @@ public final class MachinaEventHarness {
         public static boolean toggle(net.minecraft.server.MinecraftServer server,String owner,Category category) { return true; }
     }
     public static void main(String[] args) throws Throwable {
-        field(DcrAccess.class,"bridge",new DcrAccess.Bridge(Backend.class));
-        field(DcrAccess.class,"resolved",true);
-        MachinaEngineerEventsFixture engineer = new MachinaEngineerEventsFixture();
-        MachinaPioneerEventsFixture pioneer = new MachinaPioneerEventsFixture();
-        PioneerWillEventsFixture talent = new PioneerWillEventsFixture();
-        Object e = accessor(engineer), p = accessor(pioneer), t = accessor(talent);
-        check(e != engineer && p != pioneer && t != talent,"actual accessor handler wraps recognized listeners");
-        check(accessor(engineer) == e,"repeat accessor retains cached wrapper");
-        check(e instanceof DlcEvents.NodeStart && e instanceof DlcManaListener,"wrapper preserves actual framework interfaces");
-        check(accessor(new Object()) != null,"unowned callback stays accessible");
-        Object unknown = new Object();
-        check(accessor(unknown) == unknown,"unknown callback identity unchanged");
-        ServerPlayer player = new ServerPlayer();
+        ContentTestBackend.Snapshot backendSnapshot = ContentTestBackend.capture();
+        boolean originalEnabled = OrderGuardMod.config().enabled;
+        Map<String, Integer> originalMasks = new HashMap<>(masks);
+        try {
+            OrderGuardMod.config().enabled = true;
+            masks.clear();
+            ContentTestBackend.install(new DcrAccess.Bridge(Backend.class));
+            MachinaEngineerEventsFixture engineer = new MachinaEngineerEventsFixture();
+            MachinaPioneerEventsFixture pioneer = new MachinaPioneerEventsFixture();
+            PioneerWillEventsFixture talent = new PioneerWillEventsFixture();
+            Object e = accessor(engineer), p = accessor(pioneer), t = accessor(talent);
+            check(e != engineer && p != pioneer && t != talent,"actual accessor handler wraps recognized listeners");
+            check(accessor(engineer) == e,"repeat accessor retains cached wrapper");
+            check(e instanceof DlcEvents.NodeStart && e instanceof DlcManaListener,"wrapper preserves actual framework interfaces");
+            check(accessor(new Object()) != null,"unowned callback stays accessible");
+            Object unknown = new Object();
+            check(accessor(unknown) == unknown,"unknown callback identity unchanged");
+            ServerPlayer player = new ServerPlayer();
 
-        for (String owner : List.of("SENIOR_ENGINEER","MECHANICAL_PIONEER")) for (int mask=0; mask<8; mask++) {
-            masks.clear(); masks.put(owner,mask); reset();
-            int en=engineer.nodes, pn=pioneer.nodes, em=engineer.mana, pm=pioneer.mana, tn=talent.nodes;
-            ((DlcEvents.NodeStart)e).onNodeStart(player);
-            ((DlcEvents.NodeStart)p).onNodeStart(player);
-            ((DlcEvents.NodeStart)t).onNodeStart(player);
-            ((DlcManaListener)e).onManaSpent(player,19);
-            ((DlcManaListener)p).onManaSpent(player,23);
-            boolean engineerOff=owner.equals("SENIOR_ENGINEER") && (mask&2)!=0;
-            boolean pioneerOff=owner.equals("MECHANICAL_PIONEER") && (mask&2)!=0;
-            boolean talentOff=owner.equals("MECHANICAL_PIONEER") && (mask&3)!=0;
-            check(engineer.nodes==en+(engineerOff?0:1),"engineer node mask "+owner+"/"+mask);
-            check(pioneer.nodes==pn+(pioneerOff?0:1),"pioneer node mask "+owner+"/"+mask);
-            check(engineer.mana==em+(engineerOff?0:19),"engineer mana preserves amount "+owner+"/"+mask);
-            check(pioneer.mana==pm+(pioneerOff?0:23),"pioneer mana independent "+owner+"/"+mask);
-            check(talent.nodes==tn+(talentOff?0:1),"talent source node mask "+owner+"/"+mask);
-            check(engineer.lastPlayer==player && pioneer.lastPlayer==player,"event arguments preserved");
+            for (String owner : List.of("SENIOR_ENGINEER","MECHANICAL_PIONEER")) for (int mask=0; mask<8; mask++) {
+                masks.clear(); masks.put(owner,mask); ContentTestBackend.invalidate();
+                int en=engineer.nodes, pn=pioneer.nodes, em=engineer.mana, pm=pioneer.mana, tn=talent.nodes;
+                ((DlcEvents.NodeStart)e).onNodeStart(player);
+                ((DlcEvents.NodeStart)p).onNodeStart(player);
+                ((DlcEvents.NodeStart)t).onNodeStart(player);
+                ((DlcManaListener)e).onManaSpent(player,19);
+                ((DlcManaListener)p).onManaSpent(player,23);
+                boolean engineerOff=owner.equals("SENIOR_ENGINEER") && (mask&2)!=0;
+                boolean pioneerOff=owner.equals("MECHANICAL_PIONEER") && (mask&2)!=0;
+                boolean talentOff=owner.equals("MECHANICAL_PIONEER") && (mask&3)!=0;
+                check(engineer.nodes==en+(engineerOff?0:1),"engineer node mask "+owner+"/"+mask);
+                check(pioneer.nodes==pn+(pioneerOff?0:1),"pioneer node mask "+owner+"/"+mask);
+                check(engineer.mana==em+(engineerOff?0:19),"engineer mana preserves amount "+owner+"/"+mask);
+                check(pioneer.mana==pm+(pioneerOff?0:23),"pioneer mana independent "+owner+"/"+mask);
+                check(talent.nodes==tn+(talentOff?0:1),"talent source node mask "+owner+"/"+mask);
+                check(engineer.lastPlayer==player && pioneer.lastPlayer==player,"event arguments preserved");
 
+                CallbackInfo card=new CallbackInfo("node",true);
+                invoke("PioneerPoolMixin","orderguard$card",card);
+                check(card.isCancelled()==(owner.equals("MECHANICAL_PIONEER") && (mask&6)!=0),
+                        "pending recompile guarded by pioneer weapon/event only "+owner+"/"+mask);
+                CallbackInfoReturnable<Boolean> team=new CallbackInfoReturnable<>("team",true,true);
+                CallbackInfoReturnable<Integer> level=new CallbackInfoReturnable<>("level",true,2);
+                invoke("MachinaTeamTalentMixin","orderguard$team",team);
+                invoke("MachinaTeamTalentMixin","orderguard$level",level);
+                boolean teamOff=owner.equals("SENIOR_ENGINEER") && (mask&3)!=0;
+                check(team.isCancelled()==teamOff && team.getReturnValueZ()==!teamOff,"team talent mask "+owner+"/"+mask);
+                check(level.isCancelled()==teamOff && level.getReturnValueI()==(teamOff?0:2),"team level mask "+owner+"/"+mask);
+            }
+            masks.clear(); masks.put("SENIOR_ENGINEER",7); masks.put("MECHANICAL_PIONEER",7); ContentTestBackend.invalidate();
+            int en=engineer.nodes, pn=pioneer.nodes;
+            ((DlcEvents.NodeStart)e).onNodeStart(null); ((DlcEvents.NodeStart)p).onNodeStart(null);
+            check(engineer.nodes==en && pioneer.nodes==pn,"both disabled");
+            masks.clear(); ContentTestBackend.invalidate();
+            ((DlcEvents.NodeStart)e).onNodeStart(null); ((DlcEvents.NodeStart)p).onNodeStart(null);
+            check(engineer.nodes==en+1 && pioneer.nodes==pn+1,"same registered wrappers recover after re-enable");
+            masks.put("SENIOR_ENGINEER",7); masks.put("MECHANICAL_PIONEER",7); ContentTestBackend.invalidate();
+            OrderGuardMod.config().enabled=false;
+            ((DlcManaListener)e).onManaSpent(null,5);
             CallbackInfo card=new CallbackInfo("node",true);
             invoke("PioneerPoolMixin","orderguard$card",card);
-            check(card.isCancelled()==(owner.equals("MECHANICAL_PIONEER") && (mask&6)!=0),
-                    "pending recompile guarded by pioneer weapon/event only "+owner+"/"+mask);
-            CallbackInfoReturnable<Boolean> team=new CallbackInfoReturnable<>("team",true,true);
             CallbackInfoReturnable<Integer> level=new CallbackInfoReturnable<>("level",true,2);
-            invoke("MachinaTeamTalentMixin","orderguard$team",team);
             invoke("MachinaTeamTalentMixin","orderguard$level",level);
-            boolean teamOff=owner.equals("SENIOR_ENGINEER") && (mask&3)!=0;
-            check(team.isCancelled()==teamOff && team.getReturnValueZ()==!teamOff,"team talent mask "+owner+"/"+mask);
-            check(level.isCancelled()==teamOff && level.getReturnValueI()==(teamOff?0:2),"team level mask "+owner+"/"+mask);
+            check(engineer.lastAmount==5 && !card.isCancelled() && !level.isCancelled(),"manager disabled passes through all new gates");
+            OrderGuardMod.config().enabled=true; masks.clear(); ContentTestBackend.invalidate();
+        } finally {
+            try {
+                masks.clear();
+                masks.putAll(originalMasks);
+            } finally {
+                OrderGuardMod.config().enabled = originalEnabled;
+                ContentTestBackend.restore(backendSnapshot);
+            }
         }
-        masks.clear(); masks.put("SENIOR_ENGINEER",7); masks.put("MECHANICAL_PIONEER",7); reset();
-        int en=engineer.nodes, pn=pioneer.nodes;
-        ((DlcEvents.NodeStart)e).onNodeStart(null); ((DlcEvents.NodeStart)p).onNodeStart(null);
-        check(engineer.nodes==en && pioneer.nodes==pn,"both disabled");
-        masks.clear(); reset();
-        ((DlcEvents.NodeStart)e).onNodeStart(null); ((DlcEvents.NodeStart)p).onNodeStart(null);
-        check(engineer.nodes==en+1 && pioneer.nodes==pn+1,"same registered wrappers recover after re-enable");
-        masks.put("SENIOR_ENGINEER",7); masks.put("MECHANICAL_PIONEER",7); reset();
-        OrderGuardMod.config().enabled=false;
-        ((DlcManaListener)e).onManaSpent(null,5);
-        CallbackInfo card=new CallbackInfo("node",true);
-        invoke("PioneerPoolMixin","orderguard$card",card);
-        CallbackInfoReturnable<Integer> level=new CallbackInfoReturnable<>("level",true,2);
-        invoke("MachinaTeamTalentMixin","orderguard$level",level);
-        check(engineer.lastAmount==5 && !card.isCancelled() && !level.isCancelled(),"manager disabled passes through all new gates");
-        OrderGuardMod.config().enabled=true; masks.clear(); reset();
         System.out.println("MACHINA EVENT PASS ("+checks+" checks; installed NodeStart and ManaSpent interfaces)");
     }
     private static Object accessor(Object listener) throws Throwable {
@@ -106,14 +120,6 @@ public final class MachinaEventHarness {
             try { method.invoke(null,result); return; } catch(InvocationTargetException failure) { throw failure.getCause(); }
         }
         throw new NoSuchMethodException(name);
-    }
-    private static void field(Class<?> cls,String name,Object value)throws Exception {
-        Field field=cls.getDeclaredField(name); field.setAccessible(true); field.set(null,value);
-    }
-    private static void reset()throws Exception {
-        Class<?> cached=Class.forName("com.immortaladdon.orderguard.content.DcrAccess$Cached");
-        Constructor<?> ctor=cached.getDeclaredConstructors()[0]; ctor.setAccessible(true);
-        field(DcrAccess.class,"cached",ctor.newInstance("",ContentState.parse(""),0L));
     }
     private static void check(boolean ok,String label) { checks++; if(!ok)throw new AssertionError(label); }
 }

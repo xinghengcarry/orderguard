@@ -87,11 +87,11 @@ public final class StabilityHarness {
         switch (mode) {
             case "add" -> table.add("late");
             case "remove" -> table.entries.remove(2);
-            case "replace" -> table.entries.set(2,new Entry(old.key,old.tieBreak,replacement,old.index,old.ordinal));
-            case "content" -> table.entries.set(2,new Entry(old.key,"changed",old.element,old.index,old.ordinal));
+            case "replace" -> table.entries.set(2,new Entry(old.key,old.tieBreak,replacement,old.index,old.ordinal,old.metadata));
+            case "content" -> table.entries.set(2,new Entry(old.key,"changed",old.element,old.index,old.ordinal,old.metadata));
             case "reorder" -> Collections.swap(table.entries,1,2);
-            case "index" -> table.entries.set(2,new Entry(old.key,old.tieBreak,old.element,7,old.ordinal));
-            case "ordinal" -> table.entries.set(2,new Entry(old.key,old.tieBreak,old.element,old.index,7));
+            case "index" -> table.entries.set(2,new Entry(old.key,old.tieBreak,old.element,7,old.ordinal,old.metadata));
+            case "ordinal" -> table.entries.set(2,new Entry(old.key,old.tieBreak,old.element,old.index,7,old.metadata));
             case "cache" -> table.cache=99;
             case "enumSet" -> table.members=List.of("b");
             default -> throw new AssertionError(mode);
@@ -123,7 +123,7 @@ public final class StabilityHarness {
             writes++;
             appliedCache=before.caches.isEmpty() ? 0 : before.caches.get(0).values[0]; appliedMembers=before.enumSetMembers;
             entries=new ArrayList<>();
-            for (Entry e:ordered) entries.add(new Entry(e.key,e.tieBreak,e.element,entries.size(),entries.size()));
+            for (Entry e:ordered) entries.add(new Entry(e.key,e.tieBreak,e.element,entries.size(),entries.size(),e.metadata));
             onWrite.run();
         }
     }

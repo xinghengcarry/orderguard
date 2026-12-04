@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "modules": {
+    "layout": ["layout/*.java"],
+    "reflection": ["util/Reflect.java"],
+    "dlcOrder": ["sort/DlcGroup.java", "sort/DlcOrder.java"],
+    "sortingModel": [
+      "sort/DlcGroup.java",
+      "sort/DlcOrder.java",
+      "sort/DlcCatalog.java",
+      "sort/LayoutOrdering.java",
+      "sort/LayoutPreview.java"
+    ],
+    "menuGeometry": ["client/presentation/SortMenuLayout.java"],
+    "contentModel": [
+      "content/ContentCapabilityCatalog.java",
+      "content/ContentIdentity.java",
+      "content/ContentCategory.java",
+      "content/ContentState.java",
+      "content/ContentOwners.java",
+      "content/ContentPools.java"
+    ]
+  },
+  "tests": {
+    "ReorderSelfTest": ["layout"],
+    "ReflectSelfTest": ["reflection"],
+    "DlcOrderSelfTest": ["layout", "dlcOrder", "menuGeometry"],
+    "SortingMetadataHarness": ["layout", "sortingModel"],
+    "ContentSelfTest": ["contentModel", "menuGeometry"]
+  }
+}

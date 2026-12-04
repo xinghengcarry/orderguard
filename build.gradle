@@ -129,7 +129,63 @@ def coreJar = providers.gradleProperty('coreJar').isPresent()
 if (!coreJar.isFile()) {
     throw new GradleException('找不到公测1.3编译核心：' + coreJar + '；可使用 -PcoreJar=路径。')
 }
+coreJar = coreJar.canonicalFile
+def sha256Stream = { stream ->
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    byte[] buffer = new byte[1024 * 1024]
+    int length
+    while ((length = stream.read(buffer)) != -1) {
+        digest.update(buffer, 0, length)
+    }
+    digest.digest().encodeHex().toString()
+}
+// 与运行时 selector 共用 class key 定义；这里生成的是构建证据，不进入生产资源。
+def selectorSource = file('src/main/java/com/immortaladdon/orderguard/core/CoreProfiles.java').getText('UTF-8')
+def classList = selectorSource =~ /(?s)\bCLASSES\s*=\s*List\.of\((.*?)\);/
+if (!classList.find()) {
+    throw new GradleException('无法读取 CoreProfiles.CLASSES，拒绝猜测核心指纹。')
+}
+def classKeys = (classList.group(1) =~ /"([^"\\]+)"/).collect { it[1] }
+def catalog = new groovy.json.JsonSlurper().parse(file('src/main/resources/data/orderguard/core-profiles.json'), 'UTF-8')
+catalog.profiles.each { profile ->
+    if (profile.classes.keySet() != classKeys.toSet()) {
+        throw new GradleException('核心档案 class key 与 selector 不一致：' + profile.id)
+    }
+}
+def classHashes = new LinkedHashMap<String, String>()
+def coreArchive = new java.util.zip.ZipFile(coreJar)
+try {
+    classKeys.each { key ->
+        def entry = coreArchive.getEntry(key)
+        if (entry == null) throw new GradleException('核心缺少指纹类：' + key)
+        coreArchive.getInputStream(entry).withCloseable { classHashes[key] = sha256Stream(it) }
+    }
+} finally {
+    coreArchive.close()
+}
+def profiles = catalog.profiles.findAll { it.classes == classHashes }
+if (profiles.size() > 1) throw new GradleException('核心指纹重复匹配多个档案。')
+def coreInput = [path: coreJar.canonicalPath, bytes: coreJar.length(),
+                 sha256: coreJar.withInputStream { sha256Stream(it) },
+                 profile: profiles ? profiles[0].id : null,
+                 status: profiles ? 'SUPPORTED' : 'UNKNOWN', classes: classHashes,
+                 minecraft: minecraft_version, forge: forge_version, java: System.getProperty('java.version')]
+if (providers.gradleProperty('expectedCoreSha256').isPresent()
+        && providers.gradleProperty('expectedCoreSha256').get() != coreInput.sha256) {
+    throw new GradleException('编译核心已变更，与本轮冻结的 expectedCoreSha256 不一致。')
+}
 println 'Core mod for compile: ' + coreJar.canonicalPath
+println 'Core SHA-256: ' + coreInput.sha256
+println 'Core profile: ' + (coreInput.profile ?: 'UNKNOWN')
+tasks.register('recordCoreInput') {
+    description = 'Write the exact compile core provenance outside production resources.'
+    doLast {
+        def report = layout.buildDirectory.file('core-input.json').get().asFile
+        report.parentFile.mkdirs()
+        report.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(coreInput)) + '\n', 'UTF-8')
+    }
+}
+tasks.named('build').configure { dependsOn 'recordCoreInput' }
 
 dependencies {
     // Specify the version of Minecraft to use.

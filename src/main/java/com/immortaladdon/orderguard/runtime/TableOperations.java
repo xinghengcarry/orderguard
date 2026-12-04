@@ -25,17 +25,17 @@ public final class TableOperations {
         result.duplicates = plan.duplicates;
         result.notes.addAll(plan.notes);
         if (!plan.duplicates.isEmpty())
-            throw new IllegalStateException("身份键重复，序号无法唯一解析：" + plan.duplicates);
+            throw new FailureCode.Failure(FailureCode.DUPLICATE_KEY, "身份键重复，序号无法唯一解析：" + plan.duplicates);
     }
 
     static void apply(ManagedTable table, Snapshot before, Plan plan, TableResult result) throws Exception {
         table.apply(before, plan.ordered, result.notes);
         Snapshot after = readAfter(table, result);
         if (!result.contentIntact)
-            throw new IllegalStateException("内容签名变化（" + result.contentBefore + " → " + result.contentAfter + "）");
+            throw new FailureCode.Failure(FailureCode.TABLE_VALIDATION_FAILED, "内容签名变化（" + result.contentBefore + " → " + result.contentAfter + "）");
         if (!result.after.equals(plan.keys))
-            throw new IllegalStateException("写回后顺序与计划不一致：" + firstDiff(plan.keys, result.after));
-        if (!contiguous(table.id(), after)) throw new IllegalStateException("写回后的实际下标不连续");
+            throw new FailureCode.Failure(FailureCode.TABLE_VALIDATION_FAILED, "写回后顺序与计划不一致：" + firstDiff(plan.keys, result.after));
+        if (!contiguous(table.id(), after)) throw new FailureCode.Failure(FailureCode.TABLE_VALIDATION_FAILED, "写回后的实际下标不连续");
         result.status = result.moved == 0 && result.holes == 0 ? "UNCHANGED" : "OK";
     }
 
@@ -59,7 +59,11 @@ public final class TableOperations {
     }
 
     private static Snapshot readAfter(ManagedTable table, TableResult result) {
-        Snapshot after = table.snapshot(false, result.notes);
+        Snapshot after;
+        try { after = table.snapshot(false, result.notes); }
+        catch (Throwable failure) {
+            throw new FailureCode.Failure(FailureCode.READ_FAILED, "写入后读取失败：" + describe(failure), failure);
+        }
         result.after = List.copyOf(after.keys());
         result.moved = countMoved(result.before, result.after);
         result.contentAfter = Fingerprint.contentHash(after.entries);
@@ -68,8 +72,14 @@ public final class TableOperations {
     }
 
     static void failed(ManagedTable table, TableResult result, Throwable failure) {
+        failed(table, result, failure, FailureCode.NORMALIZATION_FAILED, "operation");
+    }
+
+    static void failed(ManagedTable table, TableResult result, Throwable failure, FailureCode fallback, String stage) {
         result.status = "FAILED";
         result.error = describe(failure);
+        result.failureCode = FailureCode.of(failure, fallback);
+        result.failureStage = stage;
         result.after = safeKeys(table);
     }
 

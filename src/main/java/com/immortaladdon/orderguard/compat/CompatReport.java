@@ -14,11 +14,29 @@ import net.minecraftforge.fml.loading.FMLPaths;
 public final class CompatReport {
     private CompatReport() { }
     public static Path path() { return FMLPaths.GAMEDIR.get().resolve("logs/orderguard-compatibility.json"); }
+    /** Retained binary facade; callers needing the actual destination use writeCurrent. */
     public static void write(Path target, CompatResult result) throws IOException {
+        writeCurrent(target, result);
+    }
+    /** Incomplete diagnostics never replace the last complete report. */
+    public static Path destination(Path target, CompatResult result) {
+        if (!result.ready() || !result.enabled()) throw new IllegalStateException("兼容监测尚未完成或已关闭");
+        Path absolute = target.toAbsolutePath().normalize();
+        if (result.complete()) return absolute;
+        String filename = absolute.getFileName().toString();
+        if (filename.endsWith(".incomplete.json")) return absolute;
+        String stem = filename.endsWith(".json") ? filename.substring(0, filename.length() - 5) : filename;
+        return absolute.resolveSibling(stem + ".incomplete.json");
+    }
+    public static Path writeCurrent(Path target, CompatResult result) throws IOException {
+        target = destination(target, result);
         JsonObject root = new JsonObject();
         root.addProperty("schema", 2);
         root.addProperty("monitor", "orderguard");
         root.addProperty("generatedAtUtc", result.generatedAt());
+        root.addProperty("ready", result.ready());
+        root.addProperty("scanStatus", result.status().name());
+        root.addProperty("reportKind", result.complete() ? "complete" : "diagnostic");
         root.addProperty("complete", result.complete());
         root.addProperty("enabled", result.enabled());
         root.addProperty("summary", result.summary());
@@ -55,5 +73,6 @@ public final class CompatReport {
             try { Files.move(temporary, absolute, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
             catch (AtomicMoveNotSupportedException unsupported) { Files.move(temporary, absolute, StandardCopyOption.REPLACE_EXISTING); }
         } finally { Files.deleteIfExists(temporary); }
+        return absolute;
     }
 }

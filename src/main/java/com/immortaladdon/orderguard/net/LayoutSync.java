@@ -1,218 +1,269 @@
 package com.immortaladdon.orderguard.net;
 
+import com.immortaladdon.orderguard.LayoutState;
 import com.immortaladdon.orderguard.OrderGuard;
 import com.immortaladdon.orderguard.OrderGuardMod;
 import io.netty.buffer.Unpooled;
+import io.netty.util.AttributeKey;
+import java.lang.ref.WeakReference;
+import java.util.function.Consumer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.network.NetworkDirection;
+import net.minecraftforge.network.NetworkHooks;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.event.EventNetworkChannel;
 
-/**
- * 联机布局同步（需求 2：客机进服时按主机排序）。
- *
- * <h2>时序</h2>
- * <pre>
- * 客机                 主机
- *  │  登录握手（mod 通道版本 og1，只校验协议，不校验布局）
- *  │ ────────────────▶ │
- *  │   ◀── 登录载荷：完整布局（每张表的身份序列）
- *  │ 就地重排（还没进世界，不会收到任何错位序号）
- *  │ ────────────────▶ │  进入世界
- * </pre>
- *
- * <p>用 Forge 的登录载荷（{@code GatherLoginPayloadsEvent} → {@code LoginPayloadEvent}）
- * 而不是 PLAY 阶段的普通包：登录载荷在「加入世界」之前送达，重排发生在任何世界数据之前，
- * 不需要事后纠错；PLAY 包发出去时客户端可能已经按旧序号处理过一轮同步了。</p>
- */
+/** Login transport; og1 and needsResponse=false are unchanged. World mutation stays in OrderGuard. */
 public final class LayoutSync {
     public static final ResourceLocation CHANNEL = new ResourceLocation(OrderGuardMod.MODID, "layout");
-
+    private static final AttributeKey<ClientSession> CLIENT_SESSION = AttributeKey.valueOf("orderguard:layout-client-session");
+    private static final AttributeKey<LoginTransportHealth.ConnectionObservation> OBSERVATION = AttributeKey.valueOf("orderguard:layout-observation");
     private static volatile EventNetworkChannel channel;
-    private static volatile byte[] cachedPayload;
-    private static volatile boolean gatherHooked;
-    private static volatile String cachedFor = "";
-
-    private LayoutSync() {
+    private static volatile LoginTransportHealth health = LoginTransportHealth.initial();
+    private static byte[] cachedPayload;
+    private static String cachedFor = "";
+    // These three values and all session admission/retirement are owned by OrderGuard.class.
+    private static WeakReference<Connection> activeClient = new WeakReference<>(null);
+    private static long nextSession;
+    private record ClientSession(long id, LayoutState.Token token, String fingerprint, boolean retired, boolean complete) {
+        ClientSession retire() { return new ClientSession(id, token, fingerprint, true, complete); }
     }
+    private LayoutSync() { }
 
     public static void register() {
-        if (channel != null) {
-            return;
-        }
+        if (channel != null) return;
         synchronized (LayoutSync.class) {
-            if (channel != null) {
-                return;
-            }
+            if (channel != null) return;
             try {
-                channel = NetworkRegistry.newEventChannel(CHANNEL,
-                        () -> OrderGuardMod.PROTOCOL,
-                        NetworkRegistry.acceptMissingOr(version -> version.equals(OrderGuardMod.PROTOCOL)),
-                        NetworkRegistry.acceptMissingOr(version -> version.equals(OrderGuardMod.PROTOCOL)));
-                // 客机侧：登录阶段收布局。服务端不会收到 LoginPayloadEvent，注册无副作用。
+                channel = NetworkRegistry.newEventChannel(CHANNEL, () -> OrderGuardMod.PROTOCOL,
+                        NetworkRegistry.acceptMissingOr(OrderGuardMod.PROTOCOL), LayoutSync::acceptClientVersion);
+                health = new LoginTransportHealth(true, false, false, "", health.collectionRevision(), health.collection(), health.collectionReason());
                 channel.addListener(LayoutSync::onLoginPayload);
-                // 服务端侧：GatherLoginPayloadsEvent 不是 NetworkEvent 的子类，且由「通道自己的网络总线」发出，
-                // EventNetworkChannel.addListener 的泛型边界（T extends NetworkEvent）收不到它，
-                // 必须走 NetworkInstance.addGatherListener —— 而那个实例没有公开访问器，只能反射拿。
+                health = new LoginTransportHealth(true, true, false, "", health.collectionRevision(), health.collection(), health.collectionReason());
                 hookGather(channel);
-                OrderGuardMod.LOG.info("[序衡] 布局同步通道已注册（协议 {}，登录阶段下发）", OrderGuardMod.PROTOCOL);
+                OrderGuardMod.LOG.info("[序衡] 布局通道注册：protocol={} gatherHooked={}", OrderGuardMod.PROTOCOL, health.gatherHooked());
             } catch (Throwable failure) {
-                OrderGuardMod.LOG.error("[序衡] 布局同步通道注册失败，客机将只能靠本地规则排序", failure);
+                health = new LoginTransportHealth(channel != null, health.payloadListenerRegistered(), health.gatherHooked(),
+                        "REGISTRATION_FAILED: " + failure.getClass().getSimpleName(), health.collectionRevision(), health.collection(), health.collectionReason());
+                OrderGuardMod.LOG.error("[序衡] 布局同步通道注册失败，必需对齐的专服登录将被拒绝", failure);
             }
         }
     }
-
-    /**
-     * 把「收集登录载荷」的监听器挂到通道自己的网络总线上。
-     *
-     * <p>两条路径，先走公开字段再退回 NetworkRegistry 的内部表；都失败就只打日志 ——
-     * 功能 2 的服务端下发会失效，但不会崩游戏（客机仍会按本地规范序启动）。</p>
-     */
-    @SuppressWarnings("unchecked")
+    private static boolean required() {
+        var config = OrderGuardMod.config();
+        return LoginPolicy.required(FMLEnvironment.dist == Dist.DEDICATED_SERVER, config.enabled, config.reorder, config.requireClientOnDedicatedServer);
+    }
+    private static boolean acceptClientVersion(String version) {
+        return LoginPolicy.accepts(version, required(), NetworkRegistry.ABSENT.version(), NetworkRegistry.ACCEPTVANILLA);
+    }
     private static void hookGather(EventNetworkChannel target) {
-        java.util.function.Consumer<NetworkEvent.GatherLoginPayloadsEvent> listener =
-                LayoutSync::onGatherLoginPayloads;
         Object instance = null;
-        String via = "";
-        try {
-            java.lang.reflect.Field field = EventNetworkChannel.class.getDeclaredField("instance");
-            field.setAccessible(true);
-            instance = field.get(target);
-            via = "EventNetworkChannel.instance";
-        } catch (Throwable ignored) {
-            // 退回 NetworkRegistry.instances
+        try { var field = EventNetworkChannel.class.getDeclaredField("instance"); field.setAccessible(true); instance = field.get(target); }
+        catch (ReflectiveOperationException | RuntimeException ignored) { }
+        if (instance == null) {
+            try { var field = NetworkRegistry.class.getDeclaredField("instances"); field.setAccessible(true);
+                Object raw = field.get(null); if (raw instanceof java.util.Map<?, ?> map) instance = map.get(CHANNEL);
+            } catch (ReflectiveOperationException | RuntimeException ignored) { }
         }
         if (instance == null) {
-            try {
-                java.lang.reflect.Field field = NetworkRegistry.class.getDeclaredField("instances");
-                field.setAccessible(true);
-                Object map = field.get(null);
-                if (map instanceof java.util.Map<?, ?> instances) {
-                    instance = instances.get(CHANNEL);
-                    via = "NetworkRegistry.instances";
-                }
-            } catch (Throwable ignored) {
-                // 走到下面统一报错
-            }
-        }
-        if (instance == null) {
-            OrderGuardMod.LOG.error("[序衡] 找不到网络实例，主机将无法下发布局（功能 2 失效）");
+            health = new LoginTransportHealth(true, true, false, "NETWORK_INSTANCE_UNAVAILABLE", health.collectionRevision(), health.collection(), health.collectionReason());
             return;
         }
         try {
-            java.lang.reflect.Method method = instance.getClass()
-                    .getMethod("addGatherListener", java.util.function.Consumer.class);
-            method.invoke(instance, listener);
-            gatherHooked = true;
-            OrderGuardMod.LOG.info("[序衡] 登录载荷监听已挂载（{}）", via);
-        } catch (Throwable failure) {
-            OrderGuardMod.LOG.error("[序衡] 登录载荷监听挂载失败（{}），主机无法下发布局", via, failure);
+            Consumer<NetworkEvent.GatherLoginPayloadsEvent> listener = LayoutSync::onGatherLoginPayloads;
+            instance.getClass().getMethod("addGatherListener", Consumer.class).invoke(instance, listener);
+            health = new LoginTransportHealth(true, true, true, "", health.collectionRevision(), health.collection(), health.collectionReason());
+        } catch (ReflectiveOperationException | RuntimeException failure) {
+            health = new LoginTransportHealth(true, true, false, "GATHER_HOOK_FAILED: " + failure.getClass().getSimpleName(), health.collectionRevision(), health.collection(), health.collectionReason());
         }
     }
-
-    /** 服务端：把当前布局塞进登录载荷（登录握手中，每个连接一次）。 */
     public static void onGatherLoginPayloads(NetworkEvent.GatherLoginPayloadsEvent event) {
         try {
             byte[] bytes = payloadBytes();
             if (bytes == null || bytes.length == 0) {
-                return;
+                var config = OrderGuardMod.config();
+                String reason = !config.enabled ? "DISABLED" : !config.reorder ? "REORDER_DISABLED" : !config.sendLayoutOnLogin ? "LOGIN_SENDING_DISABLED" : "LAYOUT_UNAVAILABLE";
+                collected(LoginTransportHealth.Collection.SKIPPED, reason); return;
             }
-            // 第四个参数必须是 false（needsResponse=false），否则登录一定卡死 30 秒：
-            //
-            // Forge 的 HandshakeHandler.tickServer() 会给每个 needsResponse 的载荷记一个序号放进
-            // sentMessages，而握手只有在 sentMessages.isEmpty() 时才结束。清掉序号的唯一入口是
-            // HandshakeHandler.handleIndexedMessage()——它只处理 fml:handshake 通道上的消息。
-            // 我们的 reply 走的是自己的通道，永远进不了那里，于是序号 0 永远留着，
-            // 服务端一直不发 LoginSuccess，客户端停在「连接服务器」→ 双方 30 秒超时。
-            //
-            // 超时的后果不只是进不去：集成服务器还占着 session.lock，玩家退回标题后
-            // 打开「选择世界」时 LevelStorageSource 读锁失败 → 整个存档被跳过 → 看起来像「存档丢失」。
-            //
-            // 我们下发布局不需要任何回执，所以正确语义就是不要求响应。
             event.add(new FriendlyByteBuf(Unpooled.copiedBuffer(bytes)), CHANNEL, "orderguard-layout", false);
-            OrderGuardMod.LOG.debug("[序衡] 已向登录中的客户端下发布局（{} 字节，不需要回执）", bytes.length);
+            collected(LoginTransportHealth.Collection.COLLECTED, "");
         } catch (Throwable failure) {
-            OrderGuardMod.LOG.warn("[序衡] 布局下发失败：{}", failure.toString());
+            collected(LoginTransportHealth.Collection.FAILED, failure.getClass().getSimpleName());
+            OrderGuardMod.LOG.warn("[序衡] 布局载荷采集失败：{}", failure.toString());
         }
     }
+    private static synchronized void collected(LoginTransportHealth.Collection result, String reason) {
+        health = health.collected(result, reason);
+    }
 
-    /** 客机：收到主机布局，就地重排。 */
+    /** Runs after gather, before first send; an absent peer channel is still UNKNOWN here. */
+    public static String loginRejection(Connection connection) {
+        var current = health;
+        boolean mandatory = required();
+        var probe = LoginPayloadProbe.inspect(connection, CHANNEL);
+        String reason = LoginPolicy.rejection(mandatory, current.channelRegistered(), current.payloadListenerRegistered(),
+                current.gatherHooked(), OrderGuardMod.config().sendLayoutOnLogin, probe.state() == LoginPayloadProbe.State.COLLECTED);
+        observe(connection, 0, 0, reason == null ? LoginTransportHealth.Phase.NEGOTIATING : LoginTransportHealth.Phase.REJECTED,
+                probe.state() == LoginPayloadProbe.State.COLLECTED ? LoginTransportHealth.Payload.COLLECTED
+                        : probe.state() == LoginPayloadProbe.State.MISSING ? LoginTransportHealth.Payload.MISSING : LoginTransportHealth.Payload.INSPECTION_FAILED,
+                reason == null ? probe.reason() : reason);
+        if (reason != null) return "序衡无法保证本次登录的职业/天赋序号一致（" + reason + "）。请检查服务端日志和同步配置。";
+        if (!mandatory && (!current.channelRegistered() || !current.payloadListenerRegistered() || !current.gatherHooked()
+                || !OrderGuardMod.config().sendLayoutOnLogin || probe.state() != LoginPayloadProbe.State.COLLECTED))
+            OrderGuardMod.LOG.warn("[序衡] 本次登录按可选策略继续；未保证双端职业/天赋序号一致：{}", probe.reason());
+        return null;
+    }
+
     private static void onLoginPayload(NetworkEvent.LoginPayloadEvent event) {
         NetworkEvent.Context context = event.getSource().get();
+        Connection connection = context.getNetworkManager();
         try {
+            if (connection == null || !connection.isConnected()) return;
+            if (context.getDirection() != NetworkDirection.LOGIN_TO_CLIENT) {
+                observe(connection, 0, 0, LoginTransportHealth.Phase.REJECTED,
+                        LoginTransportHealth.Payload.INSPECTION_FAILED, "INVALID_LOGIN_DIRECTION");
+                connection.disconnect(Component.literal("序衡拒绝了方向不符的布局载荷。"));
+                return;
+            }
             LayoutPayload payload = LayoutPayload.decode(event.getPayload());
-            // 与客户端处理世界数据使用同一执行线程，避免 Netty 线程改表与主线程读取交错。
-            context.enqueueWork(() -> {
-                Connection connection = context.getNetworkManager();
-                if (!connection.isConnected()) {
-                    return;
-                }
-                try {
-                    OrderGuard.AdoptOutcome outcome = OrderGuard.adoptFromHost(payload);
-                    OrderGuardMod.LOG.info("[序衡] {}", outcome.message());
-                    if (outcome.failed || (!outcome.aligned && OrderGuardMod.config().strictFullMatch)) {
-                        connection.disconnect(Component.literal(outcome.message()
-                                + "\n本次连接已中止，请检查双端 DLC 与 logs/orderguard-report.json。"));
+            ClientSession admitted = null;
+            String rejection = null;
+            // Global mutation monitor first and only: no LayoutSync monitor is held while entering OrderGuard.
+            synchronized (OrderGuard.class) {
+                ClientSession previous = connection.channel().attr(CLIENT_SESSION).get();
+                if (previous != null) {
+                    if (previous.retired()) {
+                        observe(connection, previous.id(), previous.token().operationId(), LoginTransportHealth.Phase.STALE,
+                                LoginTransportHealth.Payload.COLLECTED, "RETIRED_CONNECTION");
+                        return;
                     }
-                } catch (Throwable failure) {
-                    OrderGuardMod.LOG.error("[序衡] 主机布局处理失败，已中止连接", failure);
-                    connection.disconnect(Component.literal("序衡无法处理主机布局，请检查客户端日志。"));
+                    if (previous.fingerprint().equals(payload.fingerprint)) return;
+                    connection.channel().attr(CLIENT_SESSION).set(previous.retire());
+                    observe(connection, previous.id(), previous.token().operationId(), LoginTransportHealth.Phase.REJECTED,
+                            LoginTransportHealth.Payload.COLLECTED, "CONFLICTING_LOGIN_PAYLOAD");
+                    rejection = "序衡收到同一连接中互相冲突的主机布局，本次连接已中止。";
+                } else {
+                    Connection old = activeClient.get();
+                    if (old != null && old != connection) {
+                        ClientSession replaced = old.channel().attr(CLIENT_SESSION).get();
+                        if (replaced != null) old.channel().attr(CLIENT_SESSION).set(replaced.retire());
+                    }
+                    admitted = new ClientSession(++nextSession, OrderGuard.beginOperation("hostLoginQueued"), payload.fingerprint, false, false);
+                    activeClient = new WeakReference<>(connection);
+                    connection.channel().attr(CLIENT_SESSION).set(admitted);
+                    observe(connection, admitted.id(), admitted.token().operationId(), LoginTransportHealth.Phase.QUEUED,
+                            LoginTransportHealth.Payload.COLLECTED, "");
                 }
-            });
+            }
+            if (rejection != null) {
+                connection.disconnect(Component.literal(rejection));
+                return;
+            }
+            ClientSession session = admitted;
+            context.enqueueWork(() -> apply(connection, session, payload));
         } catch (Throwable failure) {
             OrderGuardMod.LOG.error("[序衡] 主机布局载荷无效，已中止连接", failure);
-            context.getNetworkManager().disconnect(Component.literal("序衡收到无效的主机布局，请检查双端版本与日志。"));
-        } finally {
-            context.setPacketHandled(true);
-        }
+            observe(connection, 0, 0, LoginTransportHealth.Phase.REJECTED, LoginTransportHealth.Payload.INSPECTION_FAILED, "INVALID_LOGIN_PAYLOAD");
+            if (connection != null) connection.disconnect(Component.literal("序衡收到无效的主机布局，请检查双端版本与日志。"));
+        } finally { context.setPacketHandled(true); }
     }
-
-    /** 对端是否装了本模组（判定「客户端缺失」）。 */
-    public static boolean remoteInstalled(Connection connection) {
-        EventNetworkChannel current = channel;
-        if (current == null || connection == null) {
-            return false;
-        }
+    private static void apply(Connection connection, ClientSession session, LayoutPayload payload) {
         try {
-            return current.isRemotePresent(connection);
+            String rejection = null;
+            synchronized (OrderGuard.class) {
+                ClientSession current = connection.channel().attr(CLIENT_SESSION).get();
+                if (activeClient.get() != connection || current != session || current.retired() || !connection.isConnected() || !OrderGuard.matches(session.token())) {
+                    observe(connection, session.id(), session.token().operationId(), LoginTransportHealth.Phase.STALE, LoginTransportHealth.Payload.COLLECTED, "STALE_OPERATION");
+                    return;
+                }
+                OrderGuard.AdoptOutcome outcome = OrderGuard.adoptFromHost(payload, session.token());
+                connection.channel().attr(CLIENT_SESSION).set(new ClientSession(session.id(), session.token(), session.fingerprint(), false, true));
+                observe(connection, session.id(), session.token().operationId(), outcome.failed ? LoginTransportHealth.Phase.REJECTED : outcome.skipped ? LoginTransportHealth.Phase.SKIPPED : LoginTransportHealth.Phase.APPLIED,
+                        LoginTransportHealth.Payload.COLLECTED, outcome.skipped ? "ADOPTION_SKIPPED" : "");
+                OrderGuardMod.LOG.info("[序衡] {}", outcome.message());
+                if (outcome.failed || (!outcome.aligned && OrderGuardMod.config().strictFullMatch))
+                    rejection = outcome.message() + "\n本次连接已中止，请检查双端 DLC 与 logs/orderguard-report.json。";
+            }
+            // Connection.disconnect awaits Netty close, so never hold the cross-table monitor here.
+            if (rejection != null) connection.disconnect(Component.literal(rejection));
         } catch (Throwable failure) {
-            return false;
+            observe(connection, session.id(), session.token().operationId(), LoginTransportHealth.Phase.REJECTED, LoginTransportHealth.Payload.INSPECTION_FAILED, "ADOPTION_FAILED");
+            OrderGuardMod.LOG.error("[序衡] 主机布局处理失败，已中止连接", failure);
+            connection.disconnect(Component.literal("序衡无法处理主机布局，请检查客户端日志。"));
         }
     }
-
-    /** 序列化后的布局（按指纹缓存，避免每次登录都重排一遍）。 */
-    private static synchronized byte[] payloadBytes() {
-        if (!OrderGuardMod.config().enabled || !OrderGuardMod.config().reorder
-                || !OrderGuardMod.config().sendLayoutOnLogin || OrderGuard.drifted()) {
-            return null;
+    /** Returns ownership before the caller clears shared state under the same OrderGuard monitor. */
+    public static boolean clearClientSession(Connection expectedConnection) {
+        synchronized (OrderGuard.class) {
+            if (expectedConnection == null) return false;
+            Connection active = activeClient.get();
+            if (active != null && active != expectedConnection) return false;
+            ClientSession current = expectedConnection.channel() == null ? null : expectedConnection.channel().attr(CLIENT_SESSION).get();
+            if (current != null && current.retired()) return false;
+            retire(expectedConnection);
+            activeClient = new WeakReference<>(null);
+            return true;
         }
-        LayoutPayload payload = OrderGuard.payload();
-        if (payload == null) {
-            return null;
+    }
+    /** No-connection restoration requires a current token and no still-live login connection. */
+    public static boolean clearClientSession(LayoutState.Token expectedToken) {
+        synchronized (OrderGuard.class) {
+            if (!OrderGuard.canRestoreLocal(expectedToken)) return false;
+            Connection active = activeClient.get();
+            if (active != null && active.isConnected()) return false;
+            retire(active);
+            activeClient = new WeakReference<>(null);
+            return true;
         }
-        String current = payload.fingerprint;
-        byte[] bytes = cachedPayload;
-        if (bytes != null && current.equals(cachedFor)) {
-            return bytes;
+    }
+    private static void retire(Connection connection) {
+        if (connection == null || connection.channel() == null) return;
+        ClientSession current = connection.channel().attr(CLIENT_SESSION).get();
+        if (current == null) return;
+        connection.channel().attr(CLIENT_SESSION).set(current.retire());
+        observe(connection, current.id(), current.token().operationId(), LoginTransportHealth.Phase.CLOSED,
+                LoginTransportHealth.Payload.COLLECTED, "CLIENT_SESSION_CLEARED");
+    }
+    private static void observe(Connection connection, long session, long operation, LoginTransportHealth.Phase phase,
+                                LoginTransportHealth.Payload payload, String reason) {
+        if (connection == null || connection.channel() == null) return;
+        connection.channel().attr(OBSERVATION).set(new LoginTransportHealth.ConnectionObservation(session, operation, phase, peer(connection), payload, reason));
+    }
+    private static LoginTransportHealth.Peer peer(Connection connection) {
+        if (connection == null || connection.channel() == null) return LoginTransportHealth.Peer.UNKNOWN;
+        try {
+            var data = NetworkHooks.getConnectionData(connection);
+            if (data == null) return LoginTransportHealth.Peer.UNKNOWN;
+            String version = data.getChannels().get(CHANNEL);
+            return version == null ? LoginTransportHealth.Peer.ABSENT
+                    : OrderGuardMod.PROTOCOL.equals(version) ? LoginTransportHealth.Peer.PRESENT : LoginTransportHealth.Peer.INCOMPATIBLE;
+        } catch (RuntimeException failure) { return LoginTransportHealth.Peer.UNKNOWN; }
+    }
+    public static LoginTransportHealth.ConnectionObservation connectionHealth(Connection connection) {
+        if (connection == null || connection.channel() == null) return null;
+        var observation = connection.channel().attr(OBSERVATION).get();
+        if (observation == null) return null;
+        return new LoginTransportHealth.ConnectionObservation(observation.sessionId(), observation.operationId(), observation.phase(),
+                peer(connection), observation.payload(), observation.reason());
+    }
+    public static boolean remoteInstalled(Connection connection) { return peer(connection) == LoginTransportHealth.Peer.PRESENT; }
+    private static byte[] payloadBytes() {
+        synchronized (OrderGuard.class) {
+            var config = OrderGuardMod.config();
+            if (!config.enabled || !config.reorder || !config.sendLayoutOnLogin) return null;
+            LayoutPayload payload = OrderGuard.payload();
+            if (payload == null) return null;
+            if (cachedPayload != null && payload.fingerprint.equals(cachedFor)) return cachedPayload;
+            cachedPayload = payload.toBytes(); cachedFor = payload.fingerprint; return cachedPayload;
         }
-        bytes = payload.toBytes();
-        cachedPayload = bytes;
-        cachedFor = current;
-        OrderGuardMod.LOG.info("[序衡] 布局载荷已生成：{}（{} 字节，{}）",
-                OrderGuard.label(), bytes.length, payload.describe());
-        return bytes;
     }
-
-    /** 便于诊断：当前是否已注册。 */
-    public static boolean ready() {
-        return channel != null;
-    }
-
-    /** 主机侧：登录载荷下发是否真的挂上了（没挂上功能 2 就只有客机侧生效）。 */
-    public static boolean gatherHooked() {
-        return gatherHooked;
-    }
+    public static LoginTransportHealth health() { return health; }
+    public static boolean ready() { return health.channelRegistered() && health.payloadListenerRegistered(); }
+    public static boolean gatherHooked() { return health.gatherHooked(); }
 }

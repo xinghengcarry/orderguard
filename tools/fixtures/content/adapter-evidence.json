@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "scope": "Logical adapter IDs map to entries in the sole effective orderguard.mixins.json. These references are evidence, not a second activation configuration.",
+  "adapters": {
+    "dcr-authority": {"categories": ["ALL", "EVENT"], "mixins": ["DcrStateMixin"]},
+    "talent-acquisition": {"categories": ["TALENT"], "mixins": ["TalentContentMixin", "TalentGrantMixin", "TalentCardContentMixin"]},
+    "reward-pools": {"categories": ["WEAPON"], "mixins": ["WeaponContentMixin", "EquipmentContentMixin", "ExplorationContentMixin"]},
+    "taiji-events": {"categories": ["EVENT"], "mixins": ["TaijiEventMixin"]},
+    "leiyu-events": {"categories": ["EVENT"], "mixins": ["ThunderEventMixin"]},
+    "radiant-events": {"categories": ["EVENT"], "mixins": ["RadiantContentMixin"]},
+    "radiant-talents": {"categories": ["TALENT"], "mixins": ["RadiantTalentMixin"]},
+    "inventor-events": {"categories": ["EVENT", "TALENT", "WEAPON"], "mixins": ["InventorEventsMixin"]},
+    "inventor-rewards": {"categories": ["TALENT", "WEAPON"], "mixins": ["InventorBoxPoolMixin", "InventorMenuMixin"]},
+    "legacy-events": {"categories": ["EVENT"], "mixins": ["LegacyProfessionEventMixin"]},
+    "duelist-events": {"categories": ["EVENT"], "mixins": ["DuelistEventsMixin"]},
+    "redeemer-events": {"categories": ["EVENT"], "mixins": ["RedeemerEventsMixin"]},
+    "critical-events": {"categories": ["EVENT", "TALENT"], "mixins": ["CriticalForgeEventsMixin", "CriticalTalentEventsMixin"]},
+    "framework-policy": {"categories": ["ALL", "TALENT", "WEAPON"], "mixins": ["FrameworkContentMixin"]},
+    "framework-callbacks": {"categories": ["EVENT", "TALENT"], "mixins": ["FrameworkCallbackMixin"]},
+    "framework-skills": {"categories": ["EVENT"], "mixins": ["FrameworkSkillMixin"]},
+    "framework-items": {"categories": ["WEAPON"], "mixins": ["FrameworkItemMixin"]},
+    "machina-talents": {"categories": ["EVENT", "TALENT"], "mixins": ["MachinaTalentMixin"]},
+    "machina-team-talents": {"categories": ["EVENT", "TALENT"], "mixins": ["MachinaTeamTalentMixin"]},
+    "pioneer-events": {"categories": ["EVENT"], "mixins": ["PioneerDeathMixin"]},
+    "pioneer-rewards": {"categories": ["EVENT", "WEAPON"], "mixins": ["PioneerPoolMixin"]},
+    "plague-events": {"categories": ["EVENT", "TALENT"], "mixins": ["PlagueTalentMixin", "PlagueSkillMixin"]},
+    "plague-rewards": {"categories": ["EVENT", "WEAPON"], "mixins": ["PlagueStarterMixin", "PlagueRewardMixin", "PlagueCardMixin", "PlagueActionMixin", "PlagueWandMixin", "PlagueProgramMixin"]},
+    "fanren-events": {"categories": ["EVENT", "TALENT"], "mixins": ["FanrenContentMixin", "FanrenSkillMixin"]}
+  }
+}

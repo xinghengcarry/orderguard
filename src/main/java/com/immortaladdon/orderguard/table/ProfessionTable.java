@@ -119,7 +119,7 @@ public final class ProfessionTable implements ManagedTable {
             entries.add(new Entry(
                     profession.name(),
                     profession.title + "|" + profession.icon + "|" + profession.color,
-                    profession, i, profession.ordinal()));
+                    profession, i, profession.ordinal(), Entry.SortMetadata.profession(profession.title)));
         }
 
         // 0.2.4 新增：补回「已声明但不在 $VALUES 里」的常量。
@@ -134,7 +134,7 @@ public final class ProfessionTable implements ManagedTable {
         for (Profession orphan : orphans) {
             entries.add(new Entry(orphan.name(),
                     orphan.title + "|" + orphan.icon + "|" + orphan.color,
-                    orphan, -1, -1));
+                    orphan, -1, -1, Entry.SortMetadata.profession(orphan.title)));
         }
         if (!orphans.isEmpty()) {
             StringBuilder names = new StringBuilder();

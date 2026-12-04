@@ -2,8 +2,9 @@ package com.immortaladdon.orderguard.content;
 
 import com.immortaladdon.orderguard.OrderGuard;
 import com.immortaladdon.orderguard.OrderGuardMod;
-import com.immortaladdon.orderguard.sort.DlcCatalog;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -11,7 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
 
-/** 客户端请求明确目标状态；权限、职业身份及修改均在服务端验证。 */
+/** Inbound transport delegates synchronous management use cases; protocol 1 stays unchanged. */
 public final class ContentNet {
     private static SimpleChannel channel;
     private ContentNet() { }
@@ -28,23 +29,31 @@ public final class ContentNet {
     private static boolean permitted(ServerPlayer player) {
         return player.hasPermissions(2) || player.getServer() != null && player.getServer().isSingleplayerOwner(player.getGameProfile());
     }
-    private static State snapshot(ServerPlayer player, String message) {
+    private static void reply(ServerPlayer player, ContentStatePort.View view, String message) {
         try {
-            if (!OrderGuardMod.config().enabled) return new State("", false, false, "序衡已在配置中停用");
-            boolean available = DcrAccess.available();
-            return new State(available ? DcrAccess.body() : "", permitted(player), available, message);
-        } catch (RuntimeException failure) {
-            OrderGuardMod.LOG.warn("[序衡] 无法读取内容开关", failure);
-            return new State("", false, false, "无法读取 DCR 状态，请检查主机日志");
+            if (!present(player.connection.connection)) return;
+            boolean configured = OrderGuardMod.config().enabled;
+            channel.send(PacketDistributor.PLAYER.with(() -> player), new State(view.available() ? view.body() : "",
+                    configured && permitted(player), configured && view.available(), message));
+        } catch (RuntimeException sendFailure) {
+            // A disconnect/send failure must not stop delivery to other online recipients or retry a committed command.
+            OrderGuardMod.LOG.warn("[序衡] 内容开关状态发送失败", sendFailure);
         }
-    }
-    private static void reply(ServerPlayer player, String message) {
-        if (!present(player.connection.connection)) return;
-        channel.send(PacketDistributor.PLAYER.with(() -> player), snapshot(player, message));
     }
     private static void query(Query packet, Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
-        context.enqueueWork(() -> { if (context.getSender() != null) reply(context.getSender(), ""); });
+        context.enqueueWork(() -> {
+            ServerPlayer player = context.getSender();
+            if (player == null) return;
+            try {
+                ContentQueryService.Reply result = new ContentQueryService(DcrAccess.queries(player.getServer()))
+                        .query(OrderGuardMod.config().enabled, permitted(player), "");
+                reply(player, result.view(), result.message());
+            } catch (RuntimeException failure) {
+                OrderGuardMod.LOG.warn("[序衡] 无法读取内容开关", failure);
+                reply(player, ContentStatePort.View.unavailable("READ_FAILED"), "无法读取 DCR 状态，请检查主机日志");
+            }
+        });
         context.setPacketHandled(true);
     }
     private static void change(Change packet, Supplier<NetworkEvent.Context> supplier) {
@@ -53,23 +62,29 @@ public final class ContentNet {
             ServerPlayer player = context.getSender();
             if (player == null) return;
             try {
-                if (!permitted(player)) throw new IllegalArgumentException("需要主机或管理员权限");
-                boolean known = OrderGuard.catalog().stream().anyMatch(group -> group.professions().contains(packet.profession));
-                if (!known) throw new IllegalArgumentException("只允许修改已加载的 DLC 职业");
-                if (!ContentOwners.supported(packet.profession, packet.kind)) throw new IllegalArgumentException("该 DLC 的类别门禁尚未接入");
-                DcrAccess.set(player.getServer(), packet.profession, packet.kind, packet.enabled);
-                for (ServerPlayer receiver : player.getServer().getPlayerList().getPlayers()) reply(receiver,
-                        receiver == player ? "当前世界已更新：" + packet.kind.title + (packet.enabled ? "已启用" : "已关闭") : "");
-            } catch (RuntimeException failure) {
-                OrderGuardMod.LOG.warn("[序衡] 内容开关请求失败", failure);
-                reply(player, "操作失败：" + failure.getMessage());
+                Set<String> loaded = OrderGuard.catalog().stream().flatMap(group -> group.professions().stream()).collect(Collectors.toUnmodifiableSet());
+                ContentChangeService service = new ContentChangeService(DcrAccess.queries(player.getServer()), DcrAccess.commands(player.getServer()), outcome -> {
+                    if (outcome.failure() != null) OrderGuardMod.LOG.warn("[序衡] 内容开关请求失败", outcome.failure());
+                    if (outcome.broadcast() && player.getServer() != null) {
+                        // One DCR final view for all recipients; only permissions/message differ per player.
+                        for (ServerPlayer receiver : player.getServer().getPlayerList().getPlayers())
+                            reply(receiver, outcome.view(), receiver == player ? outcome.message() : "");
+                    } else reply(player, outcome.view(), outcome.message());
+                });
+                service.change(new ContentChangeService.Actor(OrderGuardMod.config().enabled, permitted(player), loaded),
+                        new ContentChangeService.Request(packet.profession, packet.kind, packet.enabled));
+            } catch (RuntimeException preparationFailure) {
+                OrderGuardMod.LOG.warn("[序衡] 内容开关请求准备失败", preparationFailure);
+                reply(player, ContentStatePort.View.unavailable("REQUEST_FAILED"), "操作失败：无法准备内容开关请求，请检查主机日志");
             }
         });
         context.setPacketHandled(true);
     }
     private static void state(State packet, Supplier<NetworkEvent.Context> supplier) {
         NetworkEvent.Context context = supplier.get();
-        context.enqueueWork(() -> ContentClientState.adopt(packet.body, packet.editable, packet.available, packet.message));
+        Object source = context.getNetworkManager();
+        long session = ContentClientState.session();
+        context.enqueueWork(() -> ContentClientReceiver.adopt(source, session, packet.body, packet.editable, packet.available, packet.message));
         context.setPacketHandled(true);
     }
     private record Query() { }

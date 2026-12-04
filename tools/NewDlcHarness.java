@@ -75,47 +75,62 @@ public final class NewDlcHarness {
         check(Fingerprint.contentHash(before.entries).equals(Fingerprint.contentHash(table.snapshot(false,new ArrayList<>()).entries)),"recovery preserves all identities");
         check(OrderGuard.catalog().stream().anyMatch(group->group.id().equals("DUELIST")&&group.talents().contains(talent.id())),"recovered DLC appears in menu and owns its talents");
 
-        setField(DcrAccess.class,"bridge",new DcrAccess.Bridge(ContentHarness.FakeDcr.class));setField(DcrAccess.class,"resolved",true);
-        ContentHarness.FakeDcr.masks.put("DUELIST",1);resetCache();
-        check(!ContentGate.talent(talent),"authoritative talent gate blocks custom-pool acquisition");
-        CallbackInfoReturnable<Boolean> grant=new CallbackInfoReturnable<>("test",true,true);
-        invoke("TalentGrantMixin","orderguard$grant",null,talent,grant);
-        check(grant.isCancelled()&&!grant.getReturnValueZ(),"actual grant handler rejects before target writes");
-        ContentHarness.FakeDcr.masks.put("DUELIST",2);resetCache();
-        check(ContentGate.talent(talent)&&!ContentGate.professionSpec(new Spec(duelist),ContentCategory.EVENT),"event category independent from talent acquisition");
-        CallbackInfoReturnable<Boolean> cast=new CallbackInfoReturnable<>("test",true,true);
-        invoke("FrameworkSkillMixin","orderguard$cast",null,new Spec(duelist),cast);
-        check(cast.isCancelled()&&!cast.getReturnValueZ(),"actual framework skill handler rejects disabled target");
-        ContentHarness.FakeDcr.masks.put("DUELIST",7);resetCache();
-        CallbackInfoReturnable<Boolean> promote=new CallbackInfoReturnable<>("test",true,true);
-        invoke("FrameworkContentMixin","orderguard$grant",null,new Spec(duelist),promote);
-        check(promote.isCancelled()&&!promote.getReturnValueZ(),"actual framework special profession grant blocked");
-        OrderGuardMod.config().enabled=false;
-        check(ContentGate.talent(talent)&&ContentGate.professionSpec(new Spec(duelist),ContentCategory.EVENT),"total orderguard disable bypasses added gates");
-        @SuppressWarnings("unchecked") List<Talent> originalPool=(List<Talent>)invokeResult("TalentContentMixin","orderguard$availableTalents");
-        check(originalPool.contains(talent),"disabled manager leaves the upstream talent pool untouched");
-        List<Object> opaquePool=List.of(new Object());
-        for(String[] handler:List.of(new String[]{"WeaponContentMixin","orderguard$filter"},new String[]{"EquipmentContentMixin","orderguard$equipment"},new String[]{"ExplorationContentMixin","orderguard$filter"})) {
-            Method method=Class.forName("com.immortaladdon.orderguard.mixin."+handler[0]).getDeclaredMethod(handler[1],List.class);method.setAccessible(true);
-            check(method.invoke(null,opaquePool)==opaquePool,"disabled manager does not rebuild or resolve pool ownership: "+handler[0]);
+        ContentTestBackend.Snapshot backendSnapshot = ContentTestBackend.capture();
+        boolean originalEnabled = OrderGuardMod.config().enabled;
+        Map<String, Integer> originalMasks = new HashMap<>(ContentHarness.FakeDcr.masks);
+        try {
+            OrderGuardMod.config().enabled = true;
+            ContentHarness.FakeDcr.masks.clear();
+            ContentTestBackend.install(new DcrAccess.Bridge(ContentHarness.FakeDcr.class));
+            ContentHarness.FakeDcr.masks.put("DUELIST",1);ContentTestBackend.invalidate();
+            check(!ContentGate.talent(talent),"authoritative talent gate blocks custom-pool acquisition");
+            CallbackInfoReturnable<Boolean> grant=new CallbackInfoReturnable<>("test",true,true);
+            invoke("TalentGrantMixin","orderguard$grant",null,talent,grant);
+            check(grant.isCancelled()&&!grant.getReturnValueZ(),"actual grant handler rejects before target writes");
+            ContentHarness.FakeDcr.masks.put("DUELIST",2);ContentTestBackend.invalidate();
+            check(ContentGate.talent(talent)&&!ContentGate.professionSpec(new Spec(duelist),ContentCategory.EVENT),"event category independent from talent acquisition");
+            CallbackInfoReturnable<Boolean> cast=new CallbackInfoReturnable<>("test",true,true);
+            invoke("FrameworkSkillMixin","orderguard$cast",null,new Spec(duelist),cast);
+            check(cast.isCancelled()&&!cast.getReturnValueZ(),"actual framework skill handler rejects disabled target");
+            ContentHarness.FakeDcr.masks.put("DUELIST",7);ContentTestBackend.invalidate();
+            CallbackInfoReturnable<Boolean> promote=new CallbackInfoReturnable<>("test",true,true);
+            invoke("FrameworkContentMixin","orderguard$grant",null,new Spec(duelist),promote);
+            check(promote.isCancelled()&&!promote.getReturnValueZ(),"actual framework special profession grant blocked");
+            OrderGuardMod.config().enabled=false;
+            check(ContentGate.talent(talent)&&ContentGate.professionSpec(new Spec(duelist),ContentCategory.EVENT),"total orderguard disable bypasses added gates");
+            @SuppressWarnings("unchecked") List<Talent> originalPool=(List<Talent>)invokeResult("TalentContentMixin","orderguard$availableTalents");
+            check(originalPool.contains(talent),"disabled manager leaves the upstream talent pool untouched");
+            List<Object> opaquePool=List.of(new Object());
+            for(String[] handler:List.of(new String[]{"WeaponContentMixin","orderguard$filter"},new String[]{"EquipmentContentMixin","orderguard$equipment"},new String[]{"ExplorationContentMixin","orderguard$filter"})) {
+                Method method=Class.forName("com.immortaladdon.orderguard.mixin."+handler[0]).getDeclaredMethod(handler[1],List.class);method.setAccessible(true);
+                check(method.invoke(null,opaquePool)==opaquePool,"disabled manager does not rebuild or resolve pool ownership: "+handler[0]);
+            }
+            OrderGuardMod.config().enabled=true;ContentHarness.FakeDcr.masks.clear();ContentTestBackend.invalidate();
+            check(ContentGate.talent(talent)&&ContentGate.professionSpec(new Spec(duelist),ContentCategory.EVENT),"gates recover after world state cleared");
+            @SuppressWarnings("unchecked") List<Talent> enabledPool=(List<Talent>)invokeResult("TalentContentMixin","orderguard$availableTalents");
+            check(enabledPool.contains(talent),"all-enabled talent pool is preserved");
+            ContentHarness.FakeDcr.masks.put("DUELIST",1);ContentTestBackend.invalidate();
+            @SuppressWarnings("unchecked") List<Talent> rawPool=(List<Talent>)invokeResult("TalentContentMixin","orderguard$availableTalents");
+            check(!rawPool.contains(talent)&&rawPool.stream().noneMatch(value->value.theme()==duelist),"explicit talent disable filters the source before pool post-processing");
+            CallbackInfoReturnable<Boolean> unknown=new CallbackInfoReturnable<>("test",true,true);
+            invoke("DcrStateMixin","orderguard$category","DUELIST",FutureCategory.FUTURE,unknown);
+            check(!unknown.isCancelled()&&unknown.getReturnValueZ(),"unknown DLC category preserves its own result");
+            CallbackInfoReturnable<Boolean> matching=new CallbackInfoReturnable<>("test",true,true);
+            invoke("DcrStateMixin","orderguard$category","DUELIST",FutureCategory.TALENT,matching);
+            check(!matching.isCancelled()&&matching.getReturnValueZ(),"matching DCR state does not cancel later hooks");
+            CallbackInfoReturnable<Boolean> stale=new CallbackInfoReturnable<>("test",true,false);
+            invoke("DcrStateMixin","orderguard$category","DUELIST",FutureCategory.TALENT,stale);
+            check(stale.isCancelled()&&stale.getReturnValueZ(),"stale DCR copy still adopts leader state");
+            ContentHarness.FakeDcr.masks.clear();ContentTestBackend.invalidate();
+        } finally {
+            try {
+                ContentHarness.FakeDcr.masks.clear();
+                ContentHarness.FakeDcr.masks.putAll(originalMasks);
+            } finally {
+                OrderGuardMod.config().enabled = originalEnabled;
+                ContentTestBackend.restore(backendSnapshot);
+            }
         }
-        OrderGuardMod.config().enabled=true;ContentHarness.FakeDcr.masks.clear();resetCache();
-        check(ContentGate.talent(talent)&&ContentGate.professionSpec(new Spec(duelist),ContentCategory.EVENT),"gates recover after world state cleared");
-        @SuppressWarnings("unchecked") List<Talent> enabledPool=(List<Talent>)invokeResult("TalentContentMixin","orderguard$availableTalents");
-        check(enabledPool.contains(talent),"all-enabled talent pool is preserved");
-        ContentHarness.FakeDcr.masks.put("DUELIST",1);resetCache();
-        @SuppressWarnings("unchecked") List<Talent> rawPool=(List<Talent>)invokeResult("TalentContentMixin","orderguard$availableTalents");
-        check(!rawPool.contains(talent)&&rawPool.stream().noneMatch(value->value.theme()==duelist),"explicit talent disable filters the source before pool post-processing");
-        CallbackInfoReturnable<Boolean> unknown=new CallbackInfoReturnable<>("test",true,true);
-        invoke("DcrStateMixin","orderguard$category","DUELIST",FutureCategory.FUTURE,unknown);
-        check(!unknown.isCancelled()&&unknown.getReturnValueZ(),"unknown DLC category preserves its own result");
-        CallbackInfoReturnable<Boolean> matching=new CallbackInfoReturnable<>("test",true,true);
-        invoke("DcrStateMixin","orderguard$category","DUELIST",FutureCategory.TALENT,matching);
-        check(!matching.isCancelled()&&matching.getReturnValueZ(),"matching DCR state does not cancel later hooks");
-        CallbackInfoReturnable<Boolean> stale=new CallbackInfoReturnable<>("test",true,false);
-        invoke("DcrStateMixin","orderguard$category","DUELIST",FutureCategory.TALENT,stale);
-        check(stale.isCancelled()&&stale.getReturnValueZ(),"stale DCR copy still adopts leader state");
-        ContentHarness.FakeDcr.masks.clear();resetCache();
         System.out.println("NEW DLC PASS ("+checks+" checks)");
     }
     private static void invoke(String cls,String method,Object... args)throws Throwable {
@@ -129,11 +144,6 @@ public final class NewDlcHarness {
             candidate.setAccessible(true);try { return candidate.invoke(null,args); }catch(InvocationTargetException failure){throw failure.getCause();}
         }
         throw new NoSuchMethodException(method);
-    }
-    private static void setField(Class<?> cls,String name,Object value)throws Exception {Field field=cls.getDeclaredField(name);field.setAccessible(true);field.set(null,value);}
-    private static void resetCache()throws Exception {
-        Class<?> cached=Class.forName("com.immortaladdon.orderguard.content.DcrAccess$Cached");Constructor<?> ctor=cached.getDeclaredConstructors()[0];ctor.setAccessible(true);
-        setField(DcrAccess.class,"cached",ctor.newInstance("",ContentState.parse(""),0L));
     }
     private static void check(boolean ok,String label){checks++;if(!ok)throw new AssertionError(label);}
 }

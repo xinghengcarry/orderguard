@@ -148,7 +148,7 @@ public final class DlcCatalogHarness {
         System.out.println("DLC CATALOG PASS (" + checks + " checks)");
     }
     private static LayoutOrdering.Rules rules(OrderGuardConfig config) {
-        return LayoutOrdering.resolve(config, OrderGuard.sortSnapshots(), Map.of("profession", Baseline.of("profession"), "talent", Baseline.of("talent")));
+        return LayoutOrdering.resolve(config.sortOptions(), OrderGuard.sortSnapshots(), Map.of("profession", Baseline.of("profession"), "talent", Baseline.of("talent")));
     }
     private static Map<String, List<String>> currentKeys() {
         Map<String, List<String>> keys = new LinkedHashMap<>();

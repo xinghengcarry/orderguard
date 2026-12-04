@@ -76,7 +76,9 @@ public final class TalentTable implements ManagedTable {
                 continue;
             }
             // record 的 toString 含全部字段，是最稳的冲突兜底串（跨端一致且不依赖加载顺序）
-            entries.add(new Entry(talent.id(), String.valueOf(talent), talent, i, i));
+            entries.add(new Entry(talent.id(), String.valueOf(talent), talent, i, i,
+                    Entry.SortMetadata.talent(talent.title(), talent.theme() == null ? "" : talent.theme().name(),
+                            talent.team(), talent.rarity())));
         }
         return new Snapshot(entries, captured.length, List.of(), List.of(), live);
     }

@@ -22,12 +22,10 @@ public final class DlcOrdering {
     /** 构造与保存完全一致的待应用配置，供预览使用。 */
     public static OrderGuardConfig pending(OrderGuardConfig source, List<DlcGroup> groups, List<String> previous, boolean reset) {
         OrderGuardConfig next = source.copy();
-        next.dlcOrder = reset ? List.of() : DlcOrder.savedIds(groups, previous);
-        next.lockCoreSegment = true;
-        if (reset) {
-            next.pins.put("profession", List.of());
-            next.pins.put("talent", List.of());
-        }
+        DlcOrder.PreferenceUpdate edit = DlcOrder.preferences(source.pins, groups, previous, reset);
+        next.dlcOrder = edit.dlcOrder();
+        next.lockCoreSegment = edit.lockCore();
+        next.pins.clear(); next.pins.putAll(edit.pins());
         return next;
     }
     public static boolean canApply(OrderGuardConfig config) {

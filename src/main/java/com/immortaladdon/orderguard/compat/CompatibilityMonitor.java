@@ -112,14 +112,17 @@ public final class CompatibilityMonitor {
         for (CompatFinding finding : findings) unique.merge(finding.code(), finding, (a, b) -> a.repaired() && !b.repaired() ? b : a);
         result = new CompatResult(true, true, complete, Instant.now().toString(), extensions.stream().sorted().toList(),
                 unique.values().stream().sorted(Comparator.comparing((CompatFinding finding) -> finding.repaired()).thenComparing(CompatFinding::level).thenComparing(CompatFinding::code)).toList());
-        try { CompatReport.write(CompatReport.path(), result); }
+        Path publishedReport = null;
+        try { publishedReport = CompatReport.writeCurrent(CompatReport.path(), result); }
         catch (IOException | RuntimeException failure) {
             List<CompatFinding> errors = new ArrayList<>(result.findings());
             errors.add(new CompatFinding("REPORT_WRITE", CompatFinding.Level.WARNING, "兼容报告保存失败", failure.toString(), List.of(), false));
             result = new CompatResult(true, true, false, result.generatedAt(), result.extensions(), errors);
             OrderGuardMod.LOG.warn("[序衡] 兼容报告写入失败", failure);
         }
-        OrderGuardMod.LOG.info("[序衡] 启动兼容检测：{}，完整报告 {}", CompatPresentation.summary(result), CompatReport.path());
+        if (publishedReport != null)
+            OrderGuardMod.LOG.info("[序衡] 启动兼容检测：{}，报告路径 {}", CompatPresentation.summary(result), publishedReport);
+        else OrderGuardMod.LOG.info("[序衡] 启动兼容检测：{}，本次报告未保存", CompatPresentation.summary(result));
         for (CompatPresentation.Card card : CompatPresentation.cards(result)) if (card.evidence().stream().anyMatch(CompatFinding::needsNotice)) {
             String text = "[序衡] [" + card.label() + "] " + card.title() + " · " + String.join("、", card.sources()) + " · " + card.impact() + card.advice();
             if (!card.repaired() && card.level() != CompatFinding.Level.INFO) OrderGuardMod.LOG.warn(text);

@@ -79,24 +79,25 @@ public final class OrderGuardCommand {
                 .then(Commands.literal("status")
                         .requires(source -> source.hasPermission(2))
                         .executes(context -> {
-                            String line = OrderGuard.label() + "  (" + OrderGuard.lastPass() + ")";
+                            var state = OrderGuard.state();
+                            String line = state.label() + "  (" + state.phase() + ")";
                             reply(context.getSource(), line);
-                            reply(context.getSource(), "  布局状态：" + OrderGuard.health().get("state"));
+                            reply(context.getSource(), "  布局状态：" + state.status() + " · g" + state.layoutGeneration() + "/r" + state.stateRevision());
                             reply(context.getSource(), "  登录同步：" + (com.immortaladdon.orderguard.net.LayoutSync.gatherHooked()
                                     ? "主机侧已挂载" : "主机侧未挂载（仅客机按本地规则）"));
                             com.immortaladdon.orderguard.OrderGuard.AdoptOutcome adopt =
-                                    com.immortaladdon.orderguard.OrderGuard.lastAdopt();
+                                    state.lastAdopt();
                             if (adopt != null) {
                                 reply(context.getSource(), "  主机对齐：" + adopt.message());
                             }
-                            for (TableResult result : OrderGuard.results()) {
+                            for (TableResult result : state.results()) {
                                 reply(context.getSource(), "  " + result.summary());
                             }
                             for (com.immortaladdon.orderguard.report.LateInjections.Record record
-                                    : com.immortaladdon.orderguard.report.LateInjections.accumulated()) {
+                                    : state.lateInjections()) {
                                 reply(context.getSource(), "  ! 迟到注入：" + record.message());
                             }
-                            if (OrderGuard.degraded()) {
+                            if (state.degraded()) {
                                 reply(context.getSource(), "  ! 有表归一失败，详见 " + OrderReport.reportPath());
                             }
                             return 1;
@@ -159,11 +160,18 @@ public final class OrderGuardCommand {
 
     private static int compatibility(CommandSourceStack source, int page) {
         try {
-            CompatPresentation.commandLines(CompatibilityMonitor.result(), page).forEach(line -> reply(source, line));
-            reply(source, "完整报告：" + CompatReport.path());
+            CompatResult result = CompatibilityMonitor.result();
+            CompatPresentation.commandLines(result, page).forEach(line -> reply(source, line));
+            if (result.ready() && result.enabled()) {
+                java.nio.file.Path exported = CompatReport.writeCurrent(CompatReport.path(), result);
+                reply(source, (result.complete() ? "完整报告：" : "未完成检测的诊断报告：") + exported);
+            }
             return 1;
         } catch (IllegalArgumentException failure) {
             source.sendFailure(Component.literal(failure.getMessage()));
+            return 0;
+        } catch (java.io.IOException | RuntimeException failure) {
+            source.sendFailure(Component.literal("兼容报告保存失败：" + failure.getMessage()));
             return 0;
         }
     }
@@ -173,7 +181,8 @@ public final class OrderGuardCommand {
             reply(source, "未知表：" + table + "（可用：" + String.join(", ", Tables.ids()) + "）");
             return;
         }
-        TableResult result = OrderGuard.result(table);
+        var state = OrderGuard.state();
+        TableResult result = state.result(table);
         reply(source, "== " + table + " · " + (result == null ? "未归一" : result.summary()) + " ==");
         List<String> lines = OrderGuard.dump(table);
         for (String line : lines) {

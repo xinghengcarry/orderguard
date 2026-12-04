@@ -99,7 +99,7 @@ public final class FrameworkHarness {
         outcome = OrderGuard.adoptFromHost(good);
         check(outcome.failed && !OrderGuard.result("profession").contentIntact, "rollback re-reads actual content");
         profession.corruptRollback = false;
-        profession.entries.set(0, new Entry("A", "A", profession.entries.get(0).element, 0, 0));
+        profession.entries.set(0, new Entry("A", "A", profession.entries.get(0).element, 0, 0, profession.entries.get(0).metadata));
         OrderGuard.preparationFailed("testPrepare", new IllegalStateException("injected preparation failure"));
         check(OrderGuard.degraded() && OrderGuard.payload() == null && OrderGuard.frozen().isEmpty(), "preparation failure invalidates old layout");
         OrderGuard.normalize("command", false);
@@ -120,7 +120,7 @@ public final class FrameworkHarness {
         check(OrderGuard.drifted() && OrderGuard.payload() == null, "talent hole blocks stale payload even with same keys");
         talent.holes = 0;
         Entry displaced = talent.entries.get(1);
-        talent.entries.set(1, new Entry(displaced.key, displaced.tieBreak, displaced.element, 2, 2));
+        talent.entries.set(1, new Entry(displaced.key, displaced.tieBreak, displaced.element, 2, 2, displaced.metadata));
         check(OrderGuard.drifted(), "talent index drift without key change detected");
         OrderGuard.normalize("repair", true);
         check(!OrderGuard.drifted() && OrderGuard.payload() != null, "repaired talent indices can sync");
@@ -191,18 +191,18 @@ public final class FrameworkHarness {
             entries = new ArrayList<>(); holes = 0;
             for (int i = 0; i < ordered.size(); i++) {
                 Entry entry = ordered.get(i);
-                entries.add(new Entry(entry.key, entry.tieBreak, entry.element, i, i));
+                entries.add(new Entry(entry.key, entry.tieBreak, entry.element, i, i, entry.metadata));
             }
             if (corruptRollback && keys().equals(baseline)) {
                 Entry first = entries.get(0);
-                entries.set(0, new Entry(first.key, first.tieBreak + "-corrupted", first.element, 0, 0));
+                entries.set(0, new Entry(first.key, first.tieBreak + "-corrupted", first.element, 0, 0, first.metadata));
             }
         }
         List<String> keys() { return new Snapshot(entries, entries.size(), List.of(), List.of()).keys(); }
         void reverse() { Collections.reverse(entries); }
         void corruptOrdinal() {
             Entry first = entries.get(0);
-            entries.set(0, new Entry(first.key, first.tieBreak, first.element, 0, 7));
+            entries.set(0, new Entry(first.key, first.tieBreak, first.element, 0, 7, first.metadata));
         }
     }
 }

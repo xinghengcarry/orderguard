@@ -4,14 +4,18 @@ import java.util.*;
 
 /** 诊断数据不持有活动表；报告和断线提示消费相同的不可变现场。 */
 public record LayoutIssue(String code, String phase, String table, String message,
-                          List<String> frozen, List<String> observed) {
+                          List<String> frozen, List<String> observed, String failureCode) {
+    public LayoutIssue(String code, String phase, String table, String message,
+                       List<String> frozen, List<String> observed) {
+        this(code, phase, table, message, frozen, observed, code);
+    }
     public LayoutIssue {
         frozen = List.copyOf(frozen); observed = List.copyOf(observed);
     }
     public String summary() { return code + (table.isBlank() ? "" : " · " + table) + "：" + message; }
     public Map<String, Object> details() {
         Map<String,Object> data=new LinkedHashMap<>();
-        data.put("code",code);data.put("phase",phase);data.put("table",table);data.put("message",message);
+        data.put("code",code);data.put("failureCode",failureCode);data.put("phase",phase);data.put("table",table);data.put("message",message);
         data.put("frozen",frozen);data.put("observed",observed);
         Set<String> before=new HashSet<>(frozen), after=new HashSet<>(observed);
         data.put("added",observed.stream().filter(key->!before.contains(key)).toList());

@@ -59,53 +59,68 @@ public final class AddedDlcHarness {
             if (group.id().equals("FANREN_CULTIVATOR")) check(new HashSet<>(group.talents()).equals(new HashSet<>(fanrenIds)), "fanren owns exactly its 13 installed talent IDs");
         }
         check(OrderGuard.catalog().stream().filter(g -> Set.of("PLAGUE", "FANREN_CULTIVATOR").contains(g.id())).count() == 2, "both new DLCs appear in actual management catalog");
-        field(DcrAccess.class, "bridge", new DcrAccess.Bridge(ContentHarness.FakeDcr.class)); field(DcrAccess.class, "resolved", true);
-        Talent plagueTalent = added.stream().filter(t -> t.theme() == plague).findFirst().orElseThrow();
-        Talent fanrenTalent = added.stream().filter(t -> t.theme() == fanren).findFirst().orElseThrow();
-        for (int mask = 0; mask < 8; mask++) {
-            state("PLAGUE", mask);
-            boolean event = (mask & 2) != 0, talent = (mask & 1) != 0, weapon = (mask & 4) != 0;
-            returns("PlagueTalentMixin", "orderguard$talent", null, event || talent, null, plagueTalent);
-            returns("PlagueTalentMixin", "orderguard$talent", null, event, null, fanrenTalent);
-            returns("PlagueSkillMixin", "orderguard$cast", null, event);
-            cancels("PlagueStarterMixin", "orderguard$starter", null, event || weapon);
-            cancels("PlagueCardMixin", "orderguard$card", null, event || weapon);
-            cancels("PlagueProgramMixin", "orderguard$step", null, event || weapon);
-            CallbackInfoReturnable<Object> program = new CallbackInfoReturnable<>("check", true, new Object());
-            invoke("PlagueProgramMixin", "orderguard$program", null, program);
-            check(program.isCancelled() == (event || weapon) && (!(event || weapon) || program.getReturnValue() == null), "plague spell program respects exact category mask " + mask);
-            List<Talent> kept = ContentPools.filter(added, DcrAccess.state(), t -> t.theme().name(), ContentCategory.TALENT);
-            check(kept.size() == (talent ? 13 : 22) && kept.stream().filter(t -> t.theme() == fanren).count() == 13, "plague talent switch preserves fanren pool: " + mask);
-            state("FANREN_CULTIVATOR", mask);
-            returns("FanrenContentMixin", "orderguard$profession", null, event);
-            returns("FanrenContentMixin", "orderguard$talent", null, event || talent, null, fanrenTalent);
-            returns("FanrenContentMixin", "orderguard$team", null, event || talent);
-            cancels("FanrenContentMixin", "orderguard$kill", null, event);
-            returns("FanrenSkillMixin", "orderguard$cast", new SkillAdapter(), event);
-            kept = ContentPools.filter(added, DcrAccess.state(), t -> t.theme().name(), ContentCategory.TALENT);
-            check(kept.size() == (talent ? 9 : 22) && kept.stream().filter(t -> t.theme() == plague).count() == 9, "fanren talent switch preserves plague pool: " + mask);
+        ContentTestBackend.Snapshot backendSnapshot = ContentTestBackend.capture();
+        boolean originalEnabled = OrderGuardMod.config().enabled;
+        Map<String, Integer> originalMasks = new HashMap<>(ContentHarness.FakeDcr.masks);
+        try {
+            OrderGuardMod.config().enabled = true;
+            ContentHarness.FakeDcr.masks.clear();
+            ContentTestBackend.install(new DcrAccess.Bridge(ContentHarness.FakeDcr.class));
+            Talent plagueTalent = added.stream().filter(t -> t.theme() == plague).findFirst().orElseThrow();
+            Talent fanrenTalent = added.stream().filter(t -> t.theme() == fanren).findFirst().orElseThrow();
+            for (int mask = 0; mask < 8; mask++) {
+                state("PLAGUE", mask);
+                boolean event = (mask & 2) != 0, talent = (mask & 1) != 0, weapon = (mask & 4) != 0;
+                returns("PlagueTalentMixin", "orderguard$talent", null, event || talent, null, plagueTalent);
+                returns("PlagueTalentMixin", "orderguard$talent", null, event, null, fanrenTalent);
+                returns("PlagueSkillMixin", "orderguard$cast", null, event);
+                cancels("PlagueStarterMixin", "orderguard$starter", null, event || weapon);
+                cancels("PlagueCardMixin", "orderguard$card", null, event || weapon);
+                cancels("PlagueProgramMixin", "orderguard$step", null, event || weapon);
+                CallbackInfoReturnable<Object> program = new CallbackInfoReturnable<>("check", true, new Object());
+                invoke("PlagueProgramMixin", "orderguard$program", null, program);
+                check(program.isCancelled() == (event || weapon) && (!(event || weapon) || program.getReturnValue() == null), "plague spell program respects exact category mask " + mask);
+                List<Talent> kept = ContentPools.filter(added, DcrAccess.state(), t -> t.theme().name(), ContentCategory.TALENT);
+                check(kept.size() == (talent ? 13 : 22) && kept.stream().filter(t -> t.theme() == fanren).count() == 13, "plague talent switch preserves fanren pool: " + mask);
+                state("FANREN_CULTIVATOR", mask);
+                returns("FanrenContentMixin", "orderguard$profession", null, event);
+                returns("FanrenContentMixin", "orderguard$talent", null, event || talent, null, fanrenTalent);
+                returns("FanrenContentMixin", "orderguard$team", null, event || talent);
+                cancels("FanrenContentMixin", "orderguard$kill", null, event);
+                returns("FanrenSkillMixin", "orderguard$cast", new SkillAdapter(), event);
+                kept = ContentPools.filter(added, DcrAccess.state(), t -> t.theme().name(), ContentCategory.TALENT);
+                check(kept.size() == (talent ? 9 : 22) && kept.stream().filter(t -> t.theme() == plague).count() == 9, "fanren talent switch preserves plague pool: " + mask);
+            }
+            AtomicReference<ContentState> states = new AtomicReference<>(ContentState.parse(""));
+            Listener fanrenListener = new Listener(), otherListener = new Listener();
+            Hooks fanrenHook = (Hooks) ContentCallbacks.wrap(fanrenListener, "com.immortaldlc.fanren.FanrenCore$$Lambda$1", states::get);
+            Hooks otherHook = (Hooks) ContentCallbacks.wrap(otherListener, "com.immortaldlc.machina.MachinaCore$$Lambda$1", states::get);
+            fanrenHook.onKill(); otherHook.onKill(); states.set(ContentState.parse("C:FANREN_CULTIVATOR:EVENT")); fanrenHook.onKill(); otherHook.onKill(); fanrenHook.onRunEnd();
+            check(fanrenListener.kills == 1 && otherListener.kills == 2 && fanrenListener.cleanup == 1, "fanren callbacks close independently while run-end cleanup remains active");
+            states.set(ContentState.parse("")); fanrenHook.onKill(); check(fanrenListener.kills == 2, "existing fanren wrapper re-enables without registration changes");
+            state("PLAGUE", 0);
+            CallbackInfo action = new CallbackInfo("check", true);
+            invoke("PlagueActionMixin", "orderguard$action", new ActionAdapter(), (Supplier<Object>) () -> { throw new AssertionError("enabled action touched packet context"); }, action);
+            check(!action.isCancelled(), "enabled plague packet keeps original scheduling and context handling");
+            state("PLAGUE", 7); OrderGuardMod.config().enabled = false;
+            returns("PlagueTalentMixin", "orderguard$talent", null, false, null, plagueTalent);
+            returns("PlagueSkillMixin", "orderguard$cast", null, false);
+            cancels("PlagueStarterMixin", "orderguard$starter", null, false);
+            cancels("PlagueCardMixin", "orderguard$card", null, false);
+            OrderGuardMod.config().enabled = true;
+            state("FANREN_CULTIVATOR", 7); OrderGuardMod.config().enabled = false;
+            returns("FanrenContentMixin", "orderguard$team", null, false);
+            returns("FanrenSkillMixin", "orderguard$cast", new SkillAdapter(), false);
+            OrderGuardMod.config().enabled = true; state("PLAGUE", 0);
+        } finally {
+            try {
+                ContentHarness.FakeDcr.masks.clear();
+                ContentHarness.FakeDcr.masks.putAll(originalMasks);
+            } finally {
+                OrderGuardMod.config().enabled = originalEnabled;
+                ContentTestBackend.restore(backendSnapshot);
+            }
         }
-        AtomicReference<ContentState> states = new AtomicReference<>(ContentState.parse(""));
-        Listener fanrenListener = new Listener(), otherListener = new Listener();
-        Hooks fanrenHook = (Hooks) ContentCallbacks.wrap(fanrenListener, "com.immortaldlc.fanren.FanrenCore$$Lambda$1", states::get);
-        Hooks otherHook = (Hooks) ContentCallbacks.wrap(otherListener, "com.immortaldlc.machina.MachinaCore$$Lambda$1", states::get);
-        fanrenHook.onKill(); otherHook.onKill(); states.set(ContentState.parse("C:FANREN_CULTIVATOR:EVENT")); fanrenHook.onKill(); otherHook.onKill(); fanrenHook.onRunEnd();
-        check(fanrenListener.kills == 1 && otherListener.kills == 2 && fanrenListener.cleanup == 1, "fanren callbacks close independently while run-end cleanup remains active");
-        states.set(ContentState.parse("")); fanrenHook.onKill(); check(fanrenListener.kills == 2, "existing fanren wrapper re-enables without registration changes");
-        state("PLAGUE", 0);
-        CallbackInfo action = new CallbackInfo("check", true);
-        invoke("PlagueActionMixin", "orderguard$action", new ActionAdapter(), (Supplier<Object>) () -> { throw new AssertionError("enabled action touched packet context"); }, action);
-        check(!action.isCancelled(), "enabled plague packet keeps original scheduling and context handling");
-        state("PLAGUE", 7); OrderGuardMod.config().enabled = false;
-        returns("PlagueTalentMixin", "orderguard$talent", null, false, null, plagueTalent);
-        returns("PlagueSkillMixin", "orderguard$cast", null, false);
-        cancels("PlagueStarterMixin", "orderguard$starter", null, false);
-        cancels("PlagueCardMixin", "orderguard$card", null, false);
-        OrderGuardMod.config().enabled = true;
-        state("FANREN_CULTIVATOR", 7); OrderGuardMod.config().enabled = false;
-        returns("FanrenContentMixin", "orderguard$team", null, false);
-        returns("FanrenSkillMixin", "orderguard$cast", new SkillAdapter(), false);
-        OrderGuardMod.config().enabled = true; state("PLAGUE", 0);
         System.out.println("ADDED DLC PASS (" + checks + " checks; 2 professions, 22 fixture talent IDs (installed or generated as reported))");
     }
     private static List<String> talentIds(String name, String method, String prefix, boolean registrar, int count) throws Exception {
@@ -137,11 +152,9 @@ public final class AddedDlcHarness {
         }
         throw new NoSuchMethodException(name);
     }
-    private static void field(Class<?> cls, String name, Object value) throws Exception { Field field = cls.getDeclaredField(name); field.setAccessible(true); field.set(null, value); }
     private static void state(String owner, int mask) throws Exception {
         ContentHarness.FakeDcr.masks.clear(); ContentHarness.FakeDcr.masks.put(owner, mask);
-        Class<?> cached = Class.forName("com.immortaladdon.orderguard.content.DcrAccess$Cached"); Constructor<?> ctor = cached.getDeclaredConstructors()[0]; ctor.setAccessible(true);
-        field(DcrAccess.class, "cached", ctor.newInstance("", ContentState.parse(""), 0L));
+        ContentTestBackend.invalidate();
     }
     private static void check(boolean ok, String label) { checks++; if (!ok) throw new AssertionError(label); }
 }

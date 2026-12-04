@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.immortaladdon.orderguard.OrderGuard;
+import com.immortaladdon.orderguard.LayoutState;
 import com.immortaladdon.orderguard.OrderGuardConfig;
 import com.immortaladdon.orderguard.OrderGuardMod;
 import com.immortaladdon.orderguard.table.Baseline;
@@ -41,7 +42,6 @@ public final class OrderReport {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String RUN_ID=LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
             + "-" + java.util.UUID.randomUUID().toString().substring(0,8);
-    private static int incidentSequence;
     /**
      * 上一次「启动」的布局快照，进程内只读一次。
      *
@@ -62,39 +62,42 @@ public final class OrderReport {
         return FMLPaths.CONFIGDIR.get().resolve("orderguard-last.json");
     }
 
+    /** Compatibility overload; new callers pass their exact immutable publication. */
     public static void write(String pass, Map<String, TableResult> results, String label,
                              String hash, OrderGuardConfig config) {
-        write(pass, results, label, hash, config, null);
+        write(OrderGuard.state(), config);
     }
-
-    /** 客机跟随主机后的报告：多带一段对齐结果，并跳过「与上次启动不同」的告警（换服本来就该不同）。 */
     public static void writeAdopt(Map<String, TableResult> results, String label, String hash,
                                   OrderGuardConfig config, OrderGuard.AdoptOutcome outcome) {
+        writeAdopt(OrderGuard.state(), config);
+    }
+    public static String writeIncident(Map<String, TableResult> results, String label, String hash, OrderGuardConfig config) {
+        return writeIncident(OrderGuard.state(), config);
+    }
+    public static void write(LayoutState state, OrderGuardConfig config) { publish(state, config, false, false); }
+    public static void writeAdopt(LayoutState state, OrderGuardConfig config) { publish(state, config, true, false); }
+    public static String writeIncident(LayoutState state, OrderGuardConfig config) { return publish(state, config, false, true); }
+    /** Reserve a deterministic incident reference before publishing, without a second mutable state. */
+    public static String incidentReference(long operationId) {
+        return "logs/orderguard-incidents/og-" + RUN_ID + "-"
+                + String.format(java.util.Locale.ROOT, "%04d", operationId) + ".json";
+    }
+    private static JsonObject adoptJson(OrderGuard.AdoptOutcome outcome) {
+        if (outcome == null) return null;
         JsonObject adopt = new JsonObject();
-        adopt.addProperty("aligned", outcome.aligned);
-        adopt.addProperty("skipped", outcome.skipped);
-        adopt.addProperty("failed", outcome.failed);
-        adopt.addProperty("hostLabel", outcome.hostLabel);
-        adopt.addProperty("hostFingerprint", outcome.hostFingerprint);
-        adopt.addProperty("localLabel", outcome.localLabel);
+        adopt.addProperty("aligned", outcome.aligned); adopt.addProperty("skipped", outcome.skipped);
+        adopt.addProperty("failed", outcome.failed); adopt.addProperty("hostLabel", outcome.hostLabel);
+        adopt.addProperty("hostFingerprint", outcome.hostFingerprint); adopt.addProperty("localLabel", outcome.localLabel);
         adopt.addProperty("localFingerprint", outcome.localFingerprint);
         adopt.add("missingOnClient", arrayOf(outcome.missingOnClient));
-        adopt.add("extraOnClient", arrayOf(outcome.extraOnClient));
-        adopt.add("notes", arrayOf(outcome.notes));
-        write("hostAdopt", results, label, hash, config, adopt);
+        adopt.add("extraOnClient", arrayOf(outcome.extraOnClient)); adopt.add("notes", arrayOf(outcome.notes));
+        return adopt;
     }
-
-    private static void write(String pass, Map<String, TableResult> results, String label,
-                              String hash, OrderGuardConfig config, JsonObject adopt) {
-        publish(pass,results,label,hash,config,adopt,false);
-    }
-
-    public static String writeIncident(Map<String, TableResult> results, String label, String hash, OrderGuardConfig config) {
-        return publish("incident",results,label,hash,config,null,true);
-    }
-
-    private static String publish(String pass, Map<String, TableResult> results, String label,
-                                  String hash, OrderGuardConfig config, JsonObject adopt, boolean incident) {
+    private static synchronized String publish(LayoutState state, OrderGuardConfig config, boolean adoption, boolean incident) {
+        String pass = adoption ? "hostAdopt" : incident ? "incident" : state.phase();
+        Map<String, TableResult> results = state.resultMap();
+        String label = state.label(), hash = state.fingerprint();
+        JsonObject adopt = adoption ? adoptJson(state.lastAdopt()) : null;
         try {
             JsonObject root = new JsonObject();
             root.addProperty("mod", "orderguard " + version());
@@ -102,14 +105,18 @@ public final class OrderReport {
             root.addProperty("pass", pass);
             root.addProperty("side", FMLEnvironment.dist.name());
             root.addProperty("runId",RUN_ID);
-            root.addProperty("logicalSide",OrderGuard.serverActive() ? adopt == null ? "SERVER" : "SHARED_CLIENT_SERVER"
+            root.addProperty("logicalSide",state.serverActive() ? adopt == null ? "SERVER" : "SHARED_CLIENT_SERVER"
                     : "serverStart".equals(pass) || FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.DEDICATED_SERVER ? "SERVER" : "CLIENT");
-            root.add("health",GSON.toJsonTree(OrderGuard.health()));
-            root.addProperty("baselineCore", Baseline.coreVersion());
-            root.addProperty("coreProfile", Baseline.profileId());
-            root.addProperty("coreSource", Baseline.source());
-            root.add("coreClassSha256", GSON.toJsonTree(Baseline.signatures()));
-            if (Baseline.error() != null) root.addProperty("coreProfileError", Baseline.error());
+            root.add("health",GSON.toJsonTree(state.health()));
+            root.addProperty("layoutGeneration", state.layoutGeneration());
+            root.addProperty("stateRevision", state.stateRevision());
+            root.addProperty("operationId", state.operationId());
+            if (state.outcome() != null) root.add("operation", GSON.toJsonTree(state.outcome()));
+            root.addProperty("baselineCore", state.coreProfile().version());
+            root.addProperty("coreProfile", state.coreProfile().id());
+            root.addProperty("coreSource", state.coreProfile().source());
+            root.add("coreClassSha256", GSON.toJsonTree(state.coreProfile().classSha256()));
+            if (state.coreProfile().error() != null) root.addProperty("coreProfileError", state.coreProfile().error());
             root.addProperty("fingerprint", hash);
             root.addProperty("label", label);
             root.addProperty("enabled", config.enabled);
@@ -124,7 +131,7 @@ public final class OrderReport {
             LinkedHashMap<String,List<String>> observed=new LinkedHashMap<>();
             results.values().stream().filter(r->r.rewritable && "canonical".equals(r.mode))
                     .forEach(r->observed.put(r.table,r.after));
-            LayoutIssue finding=OrderGuard.issue();
+            LayoutIssue finding=state.issue();
             if(finding!=null && finding.code().startsWith("DRIFT_") && observed.containsKey(finding.table()))
                 observed.put(finding.table(),finding.observed());
             if(!observed.isEmpty() && (finding==null || !"READ_FAILED".equals(finding.code())))root.addProperty("observedFingerprint",
@@ -133,7 +140,7 @@ public final class OrderReport {
             // 客机对齐（adopt）会整体换掉元素集合，那条路径不写这一节。
             if (adopt == null) {
                 JsonArray late = new JsonArray();
-                for (LateInjections.Record record : LateInjections.accumulated()) {
+                for (LateInjections.Record record : state.lateInjections()) {
                     JsonObject item = new JsonObject();
                     item.addProperty("table", record.table);
                     item.addProperty("pass", record.pass);
@@ -171,7 +178,7 @@ public final class OrderReport {
             Path path = reportPath();
             String recorded="";
             if (incident) {
-                String name="og-"+RUN_ID+"-"+String.format(java.util.Locale.ROOT,"%04d",++incidentSequence)+".json";
+                String name=Path.of(state.incident().isBlank() ? incidentReference(state.operationId()) : state.incident()).getFileName().toString();
                 Path saved=path.getParent().resolve("orderguard-incidents").resolve(name);
                 recorded="logs/orderguard-incidents/"+name;
                 root.addProperty("incident",recorded);
@@ -180,7 +187,7 @@ public final class OrderReport {
             }
             atomicWrite(path,GSON.toJson(root));
             // 主机对齐、断线恢复与只读报告不属于本地启动布局，不能污染下次启动的对照。
-            if (!incident && adopt == null && Baseline.error() == null
+            if (!incident && adopt == null && state.coreProfile().error() == null
                     && results.values().stream().noneMatch(result -> "FAILED".equals(result.status))
                     && ("loadComplete".equals(pass) || "serverStart".equals(pass))) {
                 writeLast(label, hash, results);
@@ -219,6 +226,8 @@ public final class OrderReport {
         json.addProperty("id", result.table);
         json.addProperty("mode", result.mode);
         json.addProperty("status", result.status);
+        json.addProperty("failureCode", result.failureCode.name());
+        json.addProperty("failureStage", result.failureStage);
         json.addProperty("rewritable", result.rewritable);
         json.addProperty("size", result.after.size());
         json.addProperty("moved", result.moved);

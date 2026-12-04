@@ -18,9 +18,10 @@ public final class CompatibilityView {
         if (next == result) return false;
         result = next; return true;
     }
-    public void writeReport(Path path) throws IOException {
+    public void writeReport(Path path) throws IOException { exportReport(path); }
+    /** Export the newest publication and return its complete/diagnostic destination. */
+    public Path exportReport(Path path) throws IOException {
         refresh();
-        if (!result.ready() || !result.enabled()) throw new IllegalStateException("兼容监测尚未完成或已关闭");
-        CompatReport.write(path, result);
+        return CompatReport.writeCurrent(path, result);
     }
 }

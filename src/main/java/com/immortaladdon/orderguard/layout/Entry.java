@@ -17,14 +17,37 @@ public final class Entry {
     public final int index;
     /** 归一前的 ordinal；非枚举表等于 {@code index}。 */
     public final int ordinal;
+    /** 本轮快照的纯排序/展示值；原对象仅留给表适配、校验和写回。 */
+    public final SortMetadata metadata;
+
+    public enum Kind { OTHER, PROFESSION, TALENT }
+    public record SortMetadata(Kind kind, String title, String theme, boolean team, int rarity) {
+        public SortMetadata {
+            kind = kind == null ? Kind.OTHER : kind;
+            title = title == null ? "" : title;
+            theme = theme == null ? "" : theme;
+        }
+        public static SortMetadata other() { return new SortMetadata(Kind.OTHER, "", "", false, 0); }
+        public static SortMetadata profession(String title) { return new SortMetadata(Kind.PROFESSION, title, "", false, 0); }
+        public static SortMetadata talent(String title, String theme, boolean team, int rarity) {
+            return new SortMetadata(Kind.TALENT, title, theme, team, rarity);
+        }
+    }
 
     public Entry(String key, String tieBreak, Object element, int index, int ordinal) {
+        this(key, tieBreak, element, index, ordinal, SortMetadata.other());
+    }
+
+    public Entry(String key, String tieBreak, Object element, int index, int ordinal, SortMetadata metadata) {
         this.key = key == null ? "" : key;
         this.tieBreak = tieBreak == null ? "" : tieBreak;
         this.element = element;
         this.index = index;
         this.ordinal = ordinal;
+        this.metadata = metadata == null ? SortMetadata.other() : metadata;
     }
+
+    public String title() { return metadata.title().isBlank() ? key : metadata.title(); }
 
     @Override
     public String toString() {

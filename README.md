@@ -2,7 +2,7 @@
 
 永生 DLC 的内容排序、联机布局对齐与兼容检测模组。
 
-- 当前版本：0.3.24，适配永生公测 1.3-hotfix1，保留原版 1.3 与已有旧核心支持
+- 当前版本：0.3.25，适配永生公测 1.3-hotfix1，保留原版 1.3 与已有旧核心支持
 - Minecraft：1.20.1
 - Forge 工程版本：47.4.28
 - Java：17
@@ -17,7 +17,15 @@ $env:GRADLE_USER_HOME = 'D:/gradle-home'
 & .\gradlew.bat -g D:/gradle-home '-PcoreJar=D:/path/to/immortal-公测V1.3-hotfix1.jar' build
 ```
 
-产物：`build/libs/immortal-序衡.0.3.24.jar`。
+产物：`build/libs/immortal-序衡.0.3.25.jar`。
+
+统一离线构建与验证入口：
+
+```powershell
+python tools/verify_workflow.py --core "D:/path/to/immortal-公测V1.3-hotfix1.jar"
+```
+
+该入口记录源码与核心指纹，并执行逻辑、Mixin、核心矩阵、架构契约及发行检查；实机与联机验证单独进行。
 
 ## 目录
 

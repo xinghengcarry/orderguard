@@ -6,11 +6,13 @@ import com.immortaladdon.orderguard.report.TableResult;
 import com.mojang.logging.LogUtils;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerNegotiationEvent;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -77,6 +79,7 @@ public final class OrderGuardMod {
         modBus.addListener(this::loadComplete);
 
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::serverAboutToStart);
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::serverStarted);
         MinecraftForge.EVENT_BUS.addListener(this::serverStopped);
         MinecraftForge.EVENT_BUS.addListener(this::playerNegotiating);
         MinecraftForge.EVENT_BUS.addListener(this::playerLoggedIn);
@@ -114,10 +117,15 @@ public final class OrderGuardMod {
 
     /** Pass C：进世界前再核一次，并落盘报告。 */
     private void serverAboutToStart(ServerAboutToStartEvent event) {
+        com.immortaladdon.orderguard.content.DcrAccess.serverStarting(event.getServer());
         config = OrderGuardConfig.load();
         normalizeLocalLayout("serverStart");
         OrderGuard.sealServerLayout();
         LOG.info("[序衡] 服务端布局指纹 {}（客户端必须一致才能进服）", OrderGuard.label());
+    }
+
+    private void serverStarted(ServerStartedEvent event) {
+        com.immortaladdon.orderguard.content.DcrAccess.serverStarted(event.getServer());
     }
 
     /** 离开远程连接后读取菜单保存的新偏好；仍在运行的集成服务器不走此入口。 */
@@ -128,6 +136,14 @@ public final class OrderGuardMod {
     public static void restoreLocalLayout(long expectedGeneration) {
         synchronized (OrderGuard.class) {
             if (!OrderGuard.canRestoreLocal(expectedGeneration)) return;
+            config = OrderGuardConfig.load();
+            normalizeLocalLayout("clientDisconnect");
+        }
+    }
+
+    public static void restoreLocalLayout(LayoutState.Token expectedToken) {
+        synchronized (OrderGuard.class) {
+            if (!OrderGuard.canRestoreLocal(expectedToken)) return;
             config = OrderGuardConfig.load();
             normalizeLocalLayout("clientDisconnect");
         }
@@ -148,6 +164,7 @@ public final class OrderGuardMod {
     }
 
     private void serverStopped(ServerStoppedEvent event) {
+        com.immortaladdon.orderguard.content.DcrAccess.serverStopped(event.getServer());
         OrderGuard.releaseServerLayout();
         DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
                 () -> com.immortaladdon.orderguard.client.ClientHint::afterServerStopped);
@@ -156,9 +173,18 @@ public final class OrderGuardMod {
     private void playerNegotiating(PlayerNegotiationEvent event) {
         if (!config.enabled || !config.reorder) return;
         String rejection=OrderGuard.loginRejection();
+        if (rejection == null) rejection = LayoutSync.loginRejection(event.getConnection());
         if (rejection != null) {
             LOG.error("[序衡] 登录协商已拒绝：{}", rejection);
-            event.getConnection().disconnect(Component.literal(rejection));
+            var connection = event.getConnection();
+            var reason = Component.literal(rejection);
+            // The login listener sends the reason packet before closing; raw Connection only closes.
+            // Both readiness checks above have released OrderGuard's monitor before Netty is awaited.
+            if (connection.getPacketListener() instanceof ServerLoginPacketListenerImpl login) {
+                login.disconnect(reason);
+            } else {
+                connection.disconnect(reason);
+            }
         }
     }
 

@@ -4,6 +4,7 @@ import com.immortaladdon.orderguard.OrderGuard;
 import com.immortaladdon.orderguard.OrderGuardMod;
 import com.immortaladdon.orderguard.OrderGuardConfig;
 import com.immortaladdon.orderguard.sort.*;
+import com.immortaladdon.orderguard.client.presentation.SortMenuLayout;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;

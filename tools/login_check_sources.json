@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "sourceRoot": "src/main/java/com/immortaladdon/orderguard",
+  "policy": ["net/LoginPolicy.java", "net/LoginPayloadProbe.java", "net/LoginTransportHealth.java"],
+  "transport": ["net/LayoutSync.java", "net/LoginPolicy.java", "net/LoginPayloadProbe.java", "net/LoginTransportHealth.java"],
+  "sessionRuntime": [
+    "OrderGuard.java", "LayoutState.java", "OrderGuardConfig.java", "net/LayoutPayload.java", "table/ManagedTable.java",
+    "report/TableResult.java", "report/LateInjections.java", "report/LayoutIssue.java",
+    "sort/LayoutOrdering.java", "sort/DlcCatalog.java", "sort/DlcOrder.java", "sort/DlcGroup.java",
+    "layout/*.java", "runtime/*.java", "client/ClientHint.java",
+    "content/ContentClientState.java", "content/ContentState.java", "content/ContentIdentity.java", "content/ContentCategory.java",
+    "content/ContentCapabilityCatalog.java"
+  ],
+  "sessionTools": ["tools/LoginSessionHarness.java", "tools/LoginFixturePrepare.java"],
+  "policyTools": ["tools/LoginForgeHarness.java"]
+}

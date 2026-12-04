@@ -63,7 +63,7 @@ public final class SelfMixinHarness {
         });
         Constructor<?> ctor = Class.forName("org.spongepowered.asm.mixin.transformer.MixinTransformer").getDeclaredConstructor();
         ctor.setAccessible(true); IMixinTransformer transformer = (IMixinTransformer) ctor.newInstance();
-        Path output = Path.of("build/audit-checks/self-mixin/transformed"); Files.createDirectories(output);
+        Path output = Path.of(System.getProperty("orderguard.mixinOutput", "build/audit-checks/self-mixin/transformed")); Files.createDirectories(output);
         Map<String,ClassNode> transformed = new TreeMap<>();
         for (String target : targets) {
             ClassNode node = new OfflineService().getClassNode(target);

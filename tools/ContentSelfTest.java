@@ -1,5 +1,5 @@
 import com.immortaladdon.orderguard.content.*;
-import com.immortaladdon.orderguard.sort.SortMenuLayout;
+import com.immortaladdon.orderguard.client.presentation.SortMenuLayout;
 import java.util.*;
 
 public final class ContentSelfTest {
@@ -10,6 +10,13 @@ public final class ContentSelfTest {
         check(!state.disabled("RADIANT", ContentCategory.ALL) && !state.disabled("RADIANT", ContentCategory.TALENT), "category keeps other content enabled");
         check(state.disabled("STELLAR_AXIS", ContentCategory.TALENT) && state.disabled("STELLAR_AXIS", ContentCategory.EVENT), "whole includes every category");
         check(state.mask("X") == 0 && !state.disabled(null, ContentCategory.WEAPON), "unknown and unowned content untouched");
+        check(state.disabled("LEIYU", ContentCategory.EVENT) && state.disabled("THUNDER_WALKER", ContentCategory.EVENT), "historical DCR identity and queries normalize at boundary");
+        check(state.mask("LEIYU") == ContentCategory.EVENT.mask, "historical identity preserves exact category mask");
+        ContentState canonical = ContentState.parse("C:LEIYU:WEAPON\nC:THUNDER_WALKER:EVENT\n");
+        check(canonical.mask("LEIYU") == (ContentCategory.EVENT.mask | ContentCategory.WEAPON.mask), "canonical and historical category lines merge into one profession");
+        check(ContentState.parse("P:THUNDER_WALKER").disabled("LEIYU", ContentCategory.ALL), "historical whole profession controls canonical identity");
+        check(ContentIdentity.canonical("THUNDER_WALKER").equals("LEIYU") && ContentIdentity.canonical("thunder_walker").equals("LEIYU"), "historical identity conversion is case insensitive");
+        check(ContentIdentity.canonical("LEIYU").equals("LEIYU") && ContentIdentity.canonical("UNKNOWN").equals("UNKNOWN") && ContentIdentity.canonical(null) == null, "canonical identity preserves unknown and null inputs");
         check(ContentState.parse("C:X:ALL").mask("X") == 0, "non-DCR ALL category ignored");
         List<String> pool = List.of("base", "radiant_weapon");
         var filtered = ContentPools.filter(pool, state, id -> id.equals("base") ? null : "RADIANT", ContentCategory.WEAPON);
@@ -22,7 +29,10 @@ public final class ContentSelfTest {
         check(ContentState.parse("P:X").anyDisabled(ContentCategory.WEAPON) && !ContentState.parse("C:X:EVENT").anyDisabled(ContentCategory.WEAPON), "active pool gate follows exact category");
         check(pool.size() == 2, "filter never mutates original pool");
         check(ContentOwners.professionOf("radiant_cultivator", "rc_staff") .equals("RADIANT"), "radiant actual namespace");
-        check(ContentOwners.professionOf("immortal", "tw_weapon").equals("THUNDER_WALKER"), "thunder ownership");
+        check(ContentOwners.professionOf("immortal", "tw_weapon").equals("LEIYU"), "historical resource path resolves canonical thunder ownership");
+        check(ContentOwners.professionOf("minecraft", "tw_weapon") == null, "historical resource path does not guess foreign ownership");
+        check(ContentOwners.supported("LEIYU", ContentCategory.EVENT) && ContentOwners.supported("THUNDER_WALKER", ContentCategory.EVENT), "historical event support matches canonical identity");
+        check(ContentOwners.supported("LEIYU", ContentCategory.WEAPON) && ContentOwners.supported("THUNDER_WALKER", ContentCategory.WEAPON), "historical weapon support matches canonical identity");
         check(ContentOwners.professionOf("immortal", "stellar_weapon").equals("STELLAR_AXIS"), "stellar ownership");
         check(ContentOwners.professionOf("immortal", "taiji_weapon").equals("TAIJI"), "taiji ownership");
         check(ContentOwners.professionOf("minecraft", "taiji_weapon") == null, "foreign namespace not guessed");

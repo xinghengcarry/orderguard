@@ -57,7 +57,8 @@ final class TableTransaction {
                     notes.add(message);
                     attempt.result.notes.add(message);
                     attempt.result.error = (attempt.result.error == null ? "" : attempt.result.error + "；") + message;
-                    TableOperations.failed(attempt.table, attempt.result, new IllegalStateException(attempt.result.error, failure));
+                    TableOperations.failed(attempt.table, attempt.result,
+                            new IllegalStateException(attempt.result.error, failure), FailureCode.ROLLBACK_CONFLICT, "rollback");
                 }
             }
         }

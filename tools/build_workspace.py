@@ -4,24 +4,35 @@ import argparse
 import os
 import json
 import re
+import shutil
 import subprocess
 import zipfile
-import hashlib
 
 import run_checks as checks
+from core_input import DEFAULT_CORE, describe_core, sha256_file
+from workspace_build_paths import new_output, publish_harness_classes
 
 project = checks.PROJECT
 game = checks.GAME
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--core', type=Path, default=game / 'mods/immortal-公测V1.3.jar')
+parser.add_argument('--core', type=Path, default=DEFAULT_CORE)
+parser.add_argument('--java-home', type=Path, default=Path('D:/java17'))
+parser.add_argument('--gradle-home', type=Path, default=Path('D:/gradle-home'))
+parser.add_argument('--describe-input', action='store_true', help='print core provenance and exit without compiling')
+parser.add_argument('--summary', type=Path, help='also write the build result at this explicit path')
+parser.add_argument('--expected-core-sha256', help='refuse an input changed since workflow selection')
 options = parser.parse_args()
 core = options.core.resolve()
-if not core.is_file(): raise FileNotFoundError(core)
-print('Core mod for compile:', core, 'SHA-256', hashlib.sha256(core.read_bytes()).hexdigest(), flush=True)
-out = project / 'build/workspace-build'
-out.mkdir(parents=True, exist_ok=True)
-java = Path('D:/java17/bin/java.exe')
-javac = Path('D:/java17/bin/javac.exe')
+core_input = describe_core(core)
+if options.expected_core_sha256 and core_input['sha256'] != options.expected_core_sha256:
+    raise ValueError('Compile core does not match the workflow expected SHA-256')
+print('Core mod for compile:', core, 'SHA-256', core_input['sha256'], 'profile', core_input['profile'] or 'UNKNOWN', flush=True)
+if options.describe_input:
+    print(json.dumps(core_input, ensure_ascii=False, indent=2), flush=True)
+    raise SystemExit(0)
+out = new_output(project)
+java = options.java_home / 'bin/java.exe'
+javac = options.java_home / 'bin/javac.exe'
 libraries = game.parents[1] / 'libraries'
 config = json.loads((game / (game.name + '.json')).read_text(encoding='utf-8'))
 jars = []
@@ -29,9 +40,9 @@ for library in config['libraries']:
     artifact = library.get('downloads', {}).get('artifact', {}).get('path')
     if artifact and (libraries / artifact).exists():
         jars.append(libraries / artifact)
-mapped = Path('D:/gradle-home/caches/forge_gradle/minecraft_user_repo/net/minecraftforge/forge/1.20.1-47.4.28_mapped_official_1.20.1/forge-1.20.1-47.4.28_mapped_official_1.20.1.jar')
+mapped = options.gradle_home / 'caches/forge_gradle/minecraft_user_repo/net/minecraftforge/forge/1.20.1-47.4.28_mapped_official_1.20.1/forge-1.20.1-47.4.28_mapped_official_1.20.1.jar'
 for module in ['fmlcore', 'javafmllanguage']:
-    jars.extend(Path('D:/gradle-home/caches/modules-2/files-2.1/net.minecraftforge', module, '1.20.1-47.4.28').glob('*/*.jar'))
+    jars.extend((options.gradle_home / 'caches/modules-2/files-2.1/net.minecraftforge' / module / '1.20.1-47.4.28').glob('*/*.jar'))
 prepare = out / 'prepare'
 prepare.mkdir(exist_ok=True)
 cp = os.pathsep.join(map(str, [prepare, *jars]))
@@ -59,15 +70,24 @@ with zipfile.ZipFile(development, 'w', zipfile.ZIP_DEFLATED) as jar:
             data = text.encode('utf-8')
         jar.writestr(name, data)
     jar.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\r\nMixinConfigs: orderguard.mixins.json\r\nImplementation-Version: ' + version + '\r\n\r\n')
-remapper = Path('D:/gradle-home/caches/forge_gradle/maven_downloader/net/minecraftforge/ForgeAutoRenamingTool/1.0.2/ForgeAutoRenamingTool-1.0.2-all.jar')
+remapper = options.gradle_home / 'caches/forge_gradle/maven_downloader/net/minecraftforge/ForgeAutoRenamingTool/1.0.2/ForgeAutoRenamingTool-1.0.2-all.jar'
 mappings = project / 'build/reobfJar/mappings.tsrg'
 release = project / 'build/libs' / f'immortal-序衡.{version}.jar'
-args = ['-jar', remapper, '--input', development, '--output', release, '--names', mappings, '--threads', '1', '--lib', core, '--lib', mapped]
+fresh_release = out / release.name
+args = ['-jar', remapper, '--input', development, '--output', fresh_release, '--names', mappings, '--threads', '1', '--lib', core, '--lib', mapped]
 for path in jars: args.extend(['--lib', path])
 log = out / 'remap.log'
 with log.open('w', encoding='utf-8') as stream:
     subprocess.run([str(java), *map(str, args)], cwd=project, env=dict(os.environ, JAVA_TOOL_OPTIONS='-Dfile.encoding=UTF-8'), stdout=stream, stderr=subprocess.STDOUT, check=True)
-# Existing harnesses load development classes from this path.
-import shutil
-shutil.copytree(classes, project / 'build/classes/java/main', dirs_exist_ok=True)
-print(json.dumps({'build': 'javac17 + ForgeAutoRenamingTool', 'version': version, 'jar': str(release), 'sha256': hashlib.sha256(release.read_bytes()).hexdigest()}, ensure_ascii=False))
+# Publish only the complete result of this invocation; retain earlier evidence.
+release.parent.mkdir(parents=True, exist_ok=True)
+shutil.copy2(fresh_release, release)
+publish_harness_classes(project, classes, out)
+result = {'build': 'javac17 + ForgeAutoRenamingTool', 'version': version, 'core': core_input,
+          'jar': str(release), 'bytes': release.stat().st_size, 'sha256': sha256_file(release), 'status': 'PASS',
+          'workDirectory': str(out), 'isolatedJar': str(fresh_release)}
+(out / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+if options.summary:
+    options.summary.parent.mkdir(parents=True, exist_ok=True)
+    options.summary.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+print(json.dumps(result, ensure_ascii=False))

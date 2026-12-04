@@ -1,4 +1,4 @@
-package com.immortaladdon.orderguard.sort;
+package com.immortaladdon.orderguard.client.presentation;
 
 /** 按窗口尺寸计算分页；320×240 的最小常用 GUI 也能访问全部控件。 */
 public record SortMenuLayout(int x, int width, int listTop, int rows, int footerTop) {
