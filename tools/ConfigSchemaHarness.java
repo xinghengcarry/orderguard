@@ -22,7 +22,7 @@ public final class ConfigSchemaHarness {
         check(!Files.exists(directory.resolve("legacy.json.schema0.bak")), "menu read creates no backup");
         OrderGuardConfig loaded = OrderGuardConfig.load(file);
         check(Arrays.equals(Files.readAllBytes(directory.resolve("legacy.json.schema0.bak")), original), "migration backs up exact original bytes");
-        check(JsonParser.parseString(Files.readString(file)).getAsJsonObject().get("schemaVersion").getAsInt() == 1, "migration writes current schema");
+        check(JsonParser.parseString(Files.readString(file)).getAsJsonObject().get("schemaVersion").getAsInt() == OrderGuardConfig.SCHEMA_VERSION, "migration writes current schema");
         check(!loaded.semanticTalentOrder && loaded.dlcOrder.equals(List.of("LEIYU", "STELLAR_AXIS")), "sort semantics survive migration");
         check(loaded.pins.get("talent").equals(List.of("符号")) && loaded.pins.get("extension").equals(List.of("retained")), "known and extension pins survive");
         check(loaded.modeOf("talent").equals("off") && loaded.modeOf("debuff").equals("audit"), "table policies survive");
@@ -34,6 +34,14 @@ public final class ConfigSchemaHarness {
             check(files.filter(path -> path.getFileName().toString().contains("schema0")).count() == 1, "backup created once");
         }
         check(!loaded.diagnostics().isEmpty(), "missing defaults and migration have diagnostics");
+        Path schema1=directory.resolve("hud-schema1.json");
+        String oldHud="{\"schemaVersion\":1,\"enabled\":false,\"reorder\":false,\"adoptHostLayout\":false}";
+        Files.writeString(schema1,oldHud);
+        var hud=OrderGuardConfig.load(schema1);
+        check(!hud.enabled&&!hud.reorder&&!hud.adoptHostLayout&&hud.debuffDisplaySort,"schema1 management switches retained with independent HUD defaults");
+        check(Files.readString(schema1.resolveSibling("hud-schema1.json.schema1.bak")).equals(oldHud),"schema1 exact backup");
+        hud.debuffDisplayOrder=List.of("immortal:burning","leiyu:thunder");hud.debuffGroupOrder=List.of("leiyu","immortal");hud.saveChecked(schema1);
+        check(OrderGuardConfig.read(schema1).debuffDisplayOrder.equals(hud.debuffDisplayOrder)&&OrderGuardConfig.read(schema1).debuffGroupOrder.equals(hud.debuffGroupOrder),"HUD display preferences survive read and write");
         OrderGuardConfig copy = loaded.copy();
         copy.toJson().getAsJsonObject("futurePlugin").addProperty("mutated", true);
         check(!loaded.toJson().getAsJsonObject("futurePlugin").has("mutated"), "extension query is an independent copy");

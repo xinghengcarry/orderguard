@@ -45,6 +45,10 @@ options.txt
 usercache.json
 usernamecache.json
 
+# Local acceptance runtimes and working notes
+/compat-audit/
+/draft/
+
 # Keep root documentation limited to essentials
 /*.md
 /*.txt

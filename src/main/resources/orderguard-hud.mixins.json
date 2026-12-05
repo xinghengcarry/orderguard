@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "com.immortaladdon.orderguard.mixin.hud",
+  "plugin": "com.immortaladdon.orderguard.debuff.HudAdapterPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": ["HudMobAdapterMixin", "HudStartupMixin"],
+  "client": ["HudCacheMixin", "HudTexturesAccessor"],
+  "injectors": {"defaultRequire": 1}
+}

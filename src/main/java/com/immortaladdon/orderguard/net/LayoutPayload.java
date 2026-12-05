@@ -146,6 +146,11 @@ public final class LayoutPayload {
         return sb.toString();
     }
 
+    /** Cache/dedup identity covers the entire encoded layout, including audit-only tables. */
+    public String contractDigest() {
+        return com.immortaladdon.orderguard.core.CoreProfiles.sha256(toBytes());
+    }
+
     /** 从「冻结布局 + 指纹 + 标签」构造。 */
     public static LayoutPayload of(LinkedHashMap<String, List<String>> tables, String label, String fingerprint) {
         return new LayoutPayload(label, fingerprint, tables);

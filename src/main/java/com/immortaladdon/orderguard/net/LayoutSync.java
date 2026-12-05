@@ -143,7 +143,7 @@ public final class LayoutSync {
                                 LoginTransportHealth.Payload.COLLECTED, "RETIRED_CONNECTION");
                         return;
                     }
-                    if (previous.fingerprint().equals(payload.fingerprint)) return;
+                    if (previous.fingerprint().equals(payload.contractDigest())) return;
                     connection.channel().attr(CLIENT_SESSION).set(previous.retire());
                     observe(connection, previous.id(), previous.token().operationId(), LoginTransportHealth.Phase.REJECTED,
                             LoginTransportHealth.Payload.COLLECTED, "CONFLICTING_LOGIN_PAYLOAD");
@@ -154,7 +154,7 @@ public final class LayoutSync {
                         ClientSession replaced = old.channel().attr(CLIENT_SESSION).get();
                         if (replaced != null) old.channel().attr(CLIENT_SESSION).set(replaced.retire());
                     }
-                    admitted = new ClientSession(++nextSession, OrderGuard.beginOperation("hostLoginQueued"), payload.fingerprint, false, false);
+                    admitted = new ClientSession(++nextSession, OrderGuard.beginOperation("hostLoginQueued"), payload.contractDigest(), false, false);
                     activeClient = new WeakReference<>(connection);
                     connection.channel().attr(CLIENT_SESSION).set(admitted);
                     observe(connection, admitted.id(), admitted.token().operationId(), LoginTransportHealth.Phase.QUEUED,
@@ -259,8 +259,9 @@ public final class LayoutSync {
             if (!config.enabled || !config.reorder || !config.sendLayoutOnLogin) return null;
             LayoutPayload payload = OrderGuard.payload();
             if (payload == null) return null;
-            if (cachedPayload != null && payload.fingerprint.equals(cachedFor)) return cachedPayload;
-            cachedPayload = payload.toBytes(); cachedFor = payload.fingerprint; return cachedPayload;
+            String digest=payload.contractDigest();
+            if (cachedPayload != null && digest.equals(cachedFor)) return cachedPayload;
+            cachedPayload = payload.toBytes(); cachedFor = digest; return cachedPayload;
         }
     }
     public static LoginTransportHealth health() { return health; }

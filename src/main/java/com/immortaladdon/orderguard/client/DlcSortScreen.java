@@ -52,6 +52,7 @@ public final class DlcSortScreen extends OrderGuardScreen {
 
     private void rebuild() {
         clearWidgets();
+        button(window().right() - 86, window().y() + 9, 74, "异常图标排序", () -> minecraft.setScreen(new DebuffSortScreen(this)));
         button(layout.x(), window().y() + 36, 82, "职业／天赋排序", () -> {}).active = false;
         button(layout.x() + 88, window().y() + 36, 76, "内容开关", () -> minecraft.setScreen(new DlcContentScreen(this)));
         button(layout.x() + 170, window().y() + 36, 76, "兼容监测", () -> minecraft.setScreen(new DlcCompatibilityScreen(this)));

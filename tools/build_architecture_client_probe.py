@@ -101,7 +101,9 @@ versionRange="[0,)"
 ordering="AFTER"
 side="CLIENT"
 ''')
-        staged.replace(output)
+        inherited = output.with_suffix(".inherited.jar")
+        inherited.write_bytes(staged.read_bytes())
+        inherited.replace(output)
     provenance["output"] = {"path": str(output), "sha256": sha256(output)}
     provenance["status"] = "PASS"
     output.with_suffix(".provenance.json").write_text(json.dumps(provenance, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

@@ -95,6 +95,7 @@ public final class OrderGuardMod {
     private void commonSetup(FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
             LayoutSync.register();
+            com.immortaladdon.orderguard.debuff.DebuffNetwork.register();
             com.immortaladdon.orderguard.content.ContentNet.register();
             com.immortaladdon.orderguard.compat.CompatibilityMonitor.capture("commonSetup");
             normalizeLocalLayout("commonSetup", false);
@@ -106,6 +107,7 @@ public final class OrderGuardMod {
         event.enqueueWork(() -> {
             com.immortaladdon.orderguard.compat.CompatibilityMonitor.capture("loadComplete");
             normalizeLocalLayout("loadComplete");
+            com.immortaladdon.orderguard.debuff.DebuffSafety.validateLocal();
             for (TableResult result : OrderGuard.results()) {
                 if ("FAILED".equals(result.status)) {
                     LOG.error("[序衡] {} 在加载完成后仍处于 FAILED，双端一致性无保障：{}", result.table, result.error);
@@ -164,6 +166,7 @@ public final class OrderGuardMod {
     }
 
     private void serverStopped(ServerStoppedEvent event) {
+        com.immortaladdon.orderguard.debuff.DebuffSafety.stop(event.getServer());
         com.immortaladdon.orderguard.content.DcrAccess.serverStopped(event.getServer());
         OrderGuard.releaseServerLayout();
         DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
@@ -171,6 +174,7 @@ public final class OrderGuardMod {
     }
 
     private void playerNegotiating(PlayerNegotiationEvent event) {
+        com.immortaladdon.orderguard.debuff.DebuffNetwork.negotiate(event);
         if (!config.enabled || !config.reorder) return;
         String rejection=OrderGuard.loginRejection();
         if (rejection == null) rejection = LayoutSync.loginRejection(event.getConnection());

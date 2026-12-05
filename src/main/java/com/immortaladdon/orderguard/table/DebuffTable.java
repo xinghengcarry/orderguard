@@ -51,7 +51,7 @@ public final class DebuffTable implements ManagedTable {
             }
         }
         if (includeCaches) {
-            notes.add("DebuffType 派生数组（MobMixin / ExtraMobNameTag）按旧 ordinal 定型，本版不重建");
+            notes.add("枚举保持注册顺序；HUD 容量、稳定 ID 字典、独立握手与动态显示缓存由 debuff 安全子系统管理，不受本表排序开关控制");
         }
         return new Snapshot(entries, array.length, List.of(), List.of());
     }
@@ -63,6 +63,6 @@ public final class DebuffTable implements ManagedTable {
 
     @Override
     public String describe() {
-        return "DebuffType 枚举（只审计：Mob HUD 位掩码依赖旧 ordinal）";
+        return "DebuffType 枚举（只审计；HUD 使用独立稳定 ID 字典，显示排序不修改 ordinal）";
     }
 }

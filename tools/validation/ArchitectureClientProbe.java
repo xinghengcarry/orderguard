@@ -67,10 +67,11 @@ public final class ArchitectureClientProbe {
             throw new IllegalStateException("ArchitectureClientProbe may only be installed in the existing test client");
         if (!Boolean.getBoolean("orderguard.architecture.validation"))
             throw new IllegalStateException("Architecture validation flag is required");
-        Path approved = Path.of("D:/mc/.minecraft/versions/永生公测1.3/validation-orderguard-0.3.22-client").toRealPath();
+        boolean lanGuest = Boolean.getBoolean("ogprobe.lanGuest");
+        Path approved = Path.of("D:/mc/.minecraft/versions/永生公测1.3/validation-orderguard-0.3.22-" + (lanGuest ? "dedicated" : "client")).toRealPath();
         root = Path.of(System.getProperty("orderguard.architecture.validation.root", "")).toRealPath();
         if (!root.equals(approved) || !root.equals(FMLPaths.GAMEDIR.get().toRealPath())
-                || !Files.isRegularFile(root.resolve("validation-launch.json"))
+                || !Files.isRegularFile(root.resolve(lanGuest ? "server-command.json" : "validation-launch.json"))
                 || !Files.isRegularFile(root.resolve("options.txt")))
             throw new IllegalStateException("Only the explicitly approved existing client snapshot is supported");
         expected = System.getProperty(PREFIX + "expected", "connected");
@@ -212,7 +213,7 @@ public final class ArchitectureClientProbe {
         if (installed() && (!entryObservedLayout.get("fingerprint").equals(observation.get("fingerprint"))
                 || !entryObservedLayout.get("layoutGeneration").equals(observation.get("layoutGeneration"))
                 || !entryObservedLayout.get("frozen").equals(observation.get("frozen"))
-                || !entryObservedLayout.get("actualTables").equals(observation.get("actualTables"))))
+                || !java.util.Objects.equals(entryObservedLayout.get("actualTables"),observation.get("actualTables"))))
             throw new AssertionError("Layout generation or fingerprint changed after entering the remote world");
         observation.put("entry", entries.size() + 1);
         observation.put("stableTicks", enteredTicks);
@@ -237,7 +238,8 @@ public final class ArchitectureClientProbe {
         if (++disconnectedTicks < 40) return;
         Map<String, Object> cleared = snapshot();
         if (installed()) {
-            if (!"READY".equals(cleared.get("layoutStatus")))
+            if(cleared.get("hudSession")!=null)throw new AssertionError("HUD dictionary survived disconnected connection");
+            if (!("READY".equals(cleared.get("layoutStatus")) || !requireAdopt && "AUDIT_ONLY".equals(cleared.get("layoutStatus"))))
                 throw new AssertionError("Local restoration is not READY");
             if (cleared.get("lastAdopt") != null) throw new AssertionError("Host adoption remains after disconnect");
             Map<String, Object> content = content(cleared);
@@ -248,7 +250,7 @@ public final class ArchitectureClientProbe {
                 throw new AssertionError("Disconnect did not restore the observed local layout fingerprint");
             if (localBeforeConnection != null && !localBeforeConnection.get("frozen").equals(cleared.get("frozen")))
                 throw new AssertionError("Disconnect did not restore all frozen local tables");
-            if (localBeforeConnection != null && !localBeforeConnection.get("actualTables").equals(cleared.get("actualTables")))
+            if (localBeforeConnection != null && !java.util.Objects.equals(localBeforeConnection.get("actualTables"),cleared.get("actualTables")))
                 throw new AssertionError("Disconnect did not restore the actual local tables");
             if (requireDifferentLayout && (localBeforeConnection == null
                     || expectedHostFingerprint.equals(cleared.get("fingerprint"))))
@@ -324,6 +326,10 @@ public final class ArchitectureClientProbe {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("orderguardInstalled", installed());
         if (!installed()) return result;
+        try {
+            Object hud=Class.forName("com.immortaladdon.orderguard.debuff.DebuffNetwork").getMethod("client").invoke(null);
+            result.put("hudSession",hud==null?null:Map.of("token",call(hud,"token").toString(),"generation",call(hud,"generation").toString()));
+        }catch(ClassNotFoundException olderRelease){ }
         // There is deliberately no static OrderGuard linkage: the same helper must run
         // with OrderGuard missing so a transport rejection can be observed honestly.
         Object state = Class.forName("com.immortaladdon.orderguard.OrderGuard").getMethod("checkedState").invoke(null);

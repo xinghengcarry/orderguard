@@ -1,0 +1,8 @@
+{
+  "com/tearhpi/immortal/mixin/MobMixin.class": "46a6c07047405143a86d4f509accd52b293427971c26287664e482ed378b3783",
+  "com/tearhpi/immortal/event/mob_name/ExtraMobNameTag.class": "0b1236f4b1367541367d6a1f24ecb7bc020714346fcc66be7559094743ceff63",
+  "com/tearhpi/immortal/event/mob_name/ExtraMobNameTag$HudCache.class": "e95b7156783cbb263782825742e2b6abf8215108e16db283fea883871f02da30",
+  "com/tearhpi/immortal/entity/mob/_ImmortalMob.class": "6beaa6502c5bdbe0f7fdce30bd30f8254ebd732b0cae4a8675ce6f852c5d4afb",
+  "com/tearhpi/immortal/effect/HudMarks.class": "9cfc8330b816cd62dede8900afe63c264a6a3d8aedface2fd8c20826fbc2e174",
+  "com/tearhpi/immortal/effect/DebuffType.class": "145b89ca024c91b0cc14dc1f56ae6d123508c18eb918f27bf2b7049496877dfe"
+}

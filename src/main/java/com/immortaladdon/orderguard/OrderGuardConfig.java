@@ -26,13 +26,14 @@ import net.minecraftforge.fml.loading.FMLPaths;
  */
 public final class OrderGuardConfig {
     public static final String FILE_NAME = "orderguard.json";
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 2;
     private static final Gson GSON = new GsonBuilder()
             .setPrettyPrinting()
             .disableHtmlEscaping()
             .create();
     private JsonObject extensions = new JsonObject();
     private boolean legacySchema;
+    private int sourceSchema;
     private boolean readOnly;
     private String readOnlyReason;
     private final List<String> diagnostics = new ArrayList<>();
@@ -40,10 +41,14 @@ public final class OrderGuardConfig {
     public List<String> diagnostics() { return List.copyOf(diagnostics); }
     public boolean readOnly() { return readOnly; }
 
-    /** 总开关：关掉等于本模组不存在（仍会写报告）。 */
+    /** 职业/内容管理开关；HUD 容量保护与必需握手独立且始终启用。 */
     public boolean enabled = true;
     /** 是否真的重排；false = 全表只审计。 */
     public boolean reorder = true;
+    /** 纯 HUD 显示偏好，不参与玩法字典摘要。 */
+    public boolean debuffDisplaySort = true;
+    public List<String> debuffDisplayOrder = List.of();
+    public List<String> debuffGroupOrder = List.of();
     /** 基线段（核心自带常量）顺序是否钉死。 */
     public boolean lockCoreSegment = true;
     /** 专用服务端是否要求客户端也装本模组（否则登录时踢出）。 */
@@ -121,10 +126,10 @@ public final class OrderGuardConfig {
             OrderGuardConfig config = parse(text);
             if (config.legacySchema && !config.readOnly) {
                 try {
-                    Path saved = migrationBackup(file, original);
+                    Path saved = migrationBackup(file, original, config.sourceSchema);
                     config.legacySchema = false;
                     config.saveCheckedLocked(file, original);
-                    config.diagnostics.add("配置 schema 0 已迁移到 1，原文件保留于 " + saved.getFileName());
+                    config.diagnostics.add("配置 schema 已迁移到 2；HUD 安全保护独立于 enabled/reorder，原文件保留于 " + saved.getFileName());
                 } catch (IOException | RuntimeException failure) {
                     config.legacySchema = true;
                     config.reorder = false;
@@ -158,13 +163,13 @@ public final class OrderGuardConfig {
         }
     }
 
-    private static Path migrationBackup(Path file, byte[] bytes) throws IOException {
-        Path saved = file.resolveSibling(file.getFileName() + ".schema0.bak");
+    private static Path migrationBackup(Path file, byte[] bytes, int schema) throws IOException {
+        Path saved = file.resolveSibling(file.getFileName() + ".schema" + schema + ".bak");
         if (Files.exists(saved) && !java.util.Arrays.equals(bytes, Files.readAllBytes(saved))) {
             String hash;
             try { hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)); }
             catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
-            saved = file.resolveSibling(file.getFileName() + ".schema0-" + hash.substring(0, 16) + ".bak");
+            saved = file.resolveSibling(file.getFileName() + ".schema" + schema + "-" + hash.substring(0, 16) + ".bak");
         }
         if (!Files.exists(saved)) Files.write(saved, bytes, java.nio.file.StandardOpenOption.CREATE_NEW);
         if (!java.util.Arrays.equals(bytes, Files.readAllBytes(saved))) throw new IOException("迁移备份冲突");
@@ -210,13 +215,14 @@ public final class OrderGuardConfig {
             config.diagnostics.add("配置 schema " + schema + " 高于支持版本 " + SCHEMA_VERSION + "；保持文件原样并停用序衡");
             return config;
         }
-        config.legacySchema = schema == 0;
+        config.sourceSchema = schema;
+        config.legacySchema = schema < SCHEMA_VERSION;
         List<String> missing = new ArrayList<>();
         for (String key : List.of("enabled", "reorder", "lockCoreSegment", "semanticTalentOrder", "requireClientOnDedicatedServer",
                 "writeReport", "compatibilityMonitor", "showCompatibilityPopup", "watchdogTicks", "scanDlcSwitchMaps",
                 "sendLayoutOnLogin", "adoptHostLayout", "strictFullMatch", "dlcOrder", "tables", "pins"))
             if (!root.has(key)) missing.add(key);
-        if (!missing.isEmpty()) config.diagnostics.add("缺失配置字段采用版本 1 默认值：" + String.join(", ", missing));
+        if (!missing.isEmpty()) config.diagnostics.add("缺失配置字段采用版本 2 默认值：" + String.join(", ", missing));
         config.enabled = bool(root, "enabled", config.enabled);
         config.reorder = bool(root, "reorder", config.reorder);
         config.lockCoreSegment = bool(root, "lockCoreSegment", config.lockCoreSegment);
@@ -230,6 +236,9 @@ public final class OrderGuardConfig {
         config.adoptHostLayout = bool(root, "adoptHostLayout", config.adoptHostLayout);
         config.semanticTalentOrder = bool(root, "semanticTalentOrder", config.semanticTalentOrder);
         config.strictFullMatch = bool(root, "strictFullMatch", config.strictFullMatch);
+        config.debuffDisplaySort = bool(root,"debuffDisplaySort",true);
+        config.debuffDisplayOrder = displayIds(root,"debuffDisplayOrder",true);
+        config.debuffGroupOrder = displayIds(root,"debuffGroupOrder",false);
         if (root.has("dlcOrder")) {
             JsonArray array = root.getAsJsonArray("dlcOrder");
             if (array.size() > 512) throw new IllegalArgumentException("DLC 排序条目过多");
@@ -374,6 +383,10 @@ public final class OrderGuardConfig {
         JsonObject root = extensions.deepCopy();
         root.addProperty("schemaVersion", SCHEMA_VERSION);
         root.addProperty("_doc", "序衡：DLC 枚举排序管理。mode=canonical 重排 / audit 只报告 / off 跳过。");
+        root.addProperty("_hudSafety", "HUD 容量安全与联机字典确认始终启用，独立于 enabled/reorder/adoptHostLayout；双端需要 oghud1。仅 debuffDisplaySort 控制显示排序。");
+        root.addProperty("debuffDisplaySort",debuffDisplaySort);
+        JsonArray hudOrder=new JsonArray();debuffDisplayOrder.forEach(hudOrder::add);root.add("debuffDisplayOrder",hudOrder);
+        JsonArray hudGroups=new JsonArray();debuffGroupOrder.forEach(hudGroups::add);root.add("debuffGroupOrder",hudGroups);
         root.addProperty("enabled", enabled);
         root.addProperty("reorder", reorder);
         root.addProperty("lockCoreSegment", lockCoreSegment);
@@ -406,6 +419,20 @@ public final class OrderGuardConfig {
         }
         root.add("pins", pinsJson);
         return root;
+    }
+
+    private static List<String> displayIds(JsonObject root,String key,boolean effect) {
+        if(!root.has(key))return List.of();
+        var array=root.getAsJsonArray(key);
+        if(array.size()>1024)throw new IllegalArgumentException("HUD 偏好条目过多");
+        var result=new java.util.LinkedHashSet<String>();
+        for(var value:array) {
+            if(!value.isJsonPrimitive()||!value.getAsJsonPrimitive().isString())throw new IllegalArgumentException("HUD 偏好身份必须为字符串");
+            String id=value.getAsString();
+            if(id.length()>256||!id.matches(effect?"[a-z0-9_.-]+:[a-z0-9_./-]+":"[a-z0-9_.-]+")||!result.add(id))
+                throw new IllegalArgumentException("HUD 偏好身份无效或重复");
+        }
+        return List.copyOf(result);
     }
 
     public String modeOf(String table) {
