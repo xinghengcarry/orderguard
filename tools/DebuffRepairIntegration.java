@@ -3,8 +3,15 @@ package com.immortaladdon.orderguard.debuff;
 import com.immortaladdon.orderguard.util.Reflect;
 import com.tearhpi.immortal.effect.DebuffType;
 import java.lang.reflect.*;
+import java.net.URI;
 import java.nio.file.*;
 import java.util.*;
+import java.util.jar.*;
+import cpw.mods.jarhandling.SecureJar;
+import net.minecraftforge.fml.loading.FMLLoader;
+import net.minecraftforge.fml.loading.VersionInfo;
+import net.minecraftforge.fml.loading.moddiscovery.ModFile;
+import net.minecraftforge.fml.loading.moddiscovery.ModFileParser;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.forgespi.language.IModFileInfo;
 import net.minecraftforge.forgespi.locating.IModFile;
@@ -39,6 +46,31 @@ public final class DebuffRepairIntegration {
         public static EnumMap<DebuffType,String> map;
         static {System.setProperty("ordinal.fixture.initialized","yes");if(true)throw new AssertionError("scanner initialized dormant holder");}
     }
+    static IModFileInfo forgeFile(Path path,int depth,List<FileSystem> opened)throws Exception {
+        Path input=path;
+        String entry="META-INF/jarjar/inner.jar";
+        for(int n=0;n<depth;n++) {
+            Path outer=path.resolveSibling(path.getFileName()+"-外层 "+n+".jar");
+            try(var jar=new JarOutputStream(Files.newOutputStream(outer))) {
+                jar.putNextEntry(new JarEntry(entry));Files.copy(input,jar);jar.closeEntry();
+            }
+            input=outer;
+        }
+        SecureJar jar=SecureJar.from(input);opened.add(jar.getRootPath().getFileSystem());
+        for(int n=0;n<depth;n++) {
+            Path nested=jar.getPath(entry);
+            URI uri=new URI("jij:"+nested.toAbsolutePath().toUri().getRawSchemeSpecificPart()).normalize();
+            FileSystem fs=FileSystems.newFileSystem(uri,Map.of("packagePath",nested));opened.add(fs);
+            jar=SecureJar.from(fs.getPath("/"));opened.add(jar.getRootPath().getFileSystem());
+        }
+        ModFile file=new ModFile(jar,null,ModFileParser::modsTomlParser);
+        if(depth>0) {
+            check(file.getFilePath().toString().isEmpty(),"real nested primary path empty");
+            check(Files.isRegularFile(file.getFilePath()),"reproduces old regular-file precheck");
+            check(file.getFilePath().getFileSystem().provider().getScheme().equals("jij"),"actual jij provider");
+        }
+        return file.getModFileInfo();
+    }
     static DebuffType extension(String name,int ordinal,String id)throws Exception {
         DebuffType value=(DebuffType)unsafe.allocateInstance(DebuffType.class);
         check(Reflect.putReferenceField(value,"name",name),"enum name");
@@ -51,8 +83,24 @@ public final class DebuffRepairIntegration {
         Field u=Unsafe.class.getDeclaredField("theUnsafe");u.setAccessible(true);unsafe=(Unsafe)u.get(null);
         List<FileSystem> opened=new ArrayList<>();
         try {
+            String layout=System.getProperty("ordinal.fileLayout","zip");
+            if(!layout.equals("zip")) {
+                Field version=FMLLoader.class.getDeclaredField("versionInfo");version.setAccessible(true);
+                version.set(null,new VersionInfo("47.4.23","1.20.1","20230612.114412","net.minecraftforge"));
+            }
             List<IModFileInfo> files=new ArrayList<>();Map<String,IModFileInfo> byId=new HashMap<>();
             for(int i=1;i<args.length;i++) {
+                if(!layout.equals("zip")) {
+                    int depth=i==2&&layout.startsWith("forge-jij")?(layout.endsWith("deep")?2:1):0;
+                    var info=forgeFile(Path.of(args[i]),depth,opened);files.add(info);
+                    if(i==1)byId.put("immortal",info);
+                    if(depth>0) {
+                        var second=forgeFile(Path.of(args[i]).resolveSibling("cache-fixtures-second.jar"),depth,opened);
+                        check(!info.getFile().findResource("").toUri().equals(second.getFile().findResource("").toUri()),"empty primary strings still have distinct resource URIs");
+                        files.add(second);
+                    }
+                    continue;
+                }
                 Path path=Path.of(args[i]);FileSystem fs=FileSystems.newFileSystem(path);opened.add(fs);
                 IModFile file=(IModFile)Proxy.newProxyInstance(DebuffRepairIntegration.class.getClassLoader(),new Class[]{IModFile.class},(p,m,a)->switch(m.getName()) {
                     case "findResource"->fs.getPath("/",(String[])a[0]);case "getFilePath"->path;case "getFileName"->path.getFileName().toString();
@@ -61,11 +109,33 @@ public final class DebuffRepairIntegration {
                     case "getFile"->file;case "getMods"->List.of();case "toString"->path.toString();default->throw new UnsupportedOperationException(m.toString());});
                 files.add(info);if(i==1)byId.put("immortal",info);
             }
+            if(args[0].equals("missing-root")) {
+                Path missing=Path.of(args[2]).resolveSibling("missing-cache-resource-root");
+                check(!Files.exists(missing),"missing-root fixture is absent");
+                IModFile file=(IModFile)Proxy.newProxyInstance(DebuffRepairIntegration.class.getClassLoader(),new Class[]{IModFile.class},(p,m,a)->switch(m.getName()) {
+                    case "findResource"->missing;case "getFileName"->"unreadable-cache.jar";
+                    default->throw new UnsupportedOperationException(m.toString());});
+                IModFileInfo info=(IModFileInfo)Proxy.newProxyInstance(DebuffRepairIntegration.class.getClassLoader(),new Class[]{IModFileInfo.class},(p,m,a)->switch(m.getName()) {
+                    case "getFile"->file;default->throw new UnsupportedOperationException(m.toString());});
+                files.add(info);
+            }
             ModList mods=(ModList)unsafe.allocateInstance(ModList.class);
             put(mods,"fileById",byId);put(mods,"modFiles",files);put(mods,"sortedList",List.of());put(mods,"indexedMods",Map.of());put(mods,"mods",List.of());
             Field singleton=ModList.class.getDeclaredField("INSTANCE");singleton.setAccessible(true);singleton.set(null,mods);
-            if(args[0].startsWith("inventor-"))InventorDebuffHarness.run(args[0]);else run(args[0]);
-        }finally{for(var fs:opened)fs.close();}
+            try {
+                if(args[0].startsWith("inventor-"))InventorDebuffHarness.run(args[0]);else run(args[0]);
+                if(Boolean.getBoolean("ordinal.expectArchiveFailure"))throw new AssertionError("Old archive scan unexpectedly passed");
+            } catch(IllegalStateException failure) {
+                if(!Boolean.getBoolean("ordinal.expectArchiveFailure"))throw failure;
+                check(failure.getMessage().equals("Debuff cache audit failed"),"original audit failure");
+                check(failure.getCause() instanceof java.io.FileNotFoundException,"original empty file failure");
+                check(DebuffType.values()[20].ordinal()==21,"old scan failed before ordinal write");
+                System.out.println("BASELINE ARCHIVE FAILURE REPRODUCED: "+failure+" caused by "+failure.getCause());
+            }
+            for(var info:files)if(!info.getFile().getFileName().equals("unreadable-cache.jar"))
+                check(Files.exists(info.getFile().findResource("")),"scanner retains Forge-owned file system");
+            System.out.println("FILE LAYOUT PASS "+layout+": "+checks+" total assertions");
+        }finally{Collections.reverse(opened);for(var fs:opened)if(fs.isOpen())fs.close();}
     }
     static void run(String mode)throws Exception {
         DebuffType[] nativeValues=DebuffType.values();check(nativeValues.length==20,"actual core native count");
@@ -89,10 +159,15 @@ public final class DebuffRepairIntegration {
             case "duplicate-effect" -> rejection="Undeclared debuff alias";
             case "native-damage" -> {Reflect.setOrdinal(nativeValues[0],1);rejection="native segment changed";}
             case "verify-rollback" -> {net.minecraftforge.registries.ForgeRegistries.failAfterRepair=true;rejection="injected final validation failure";}
+            case "missing-root" -> rejection="Mod resource root unavailable";
         }
         if(rejection!=null) {
             try{DebuffSafety.validateLocal();throw new AssertionError("Expected rejection "+mode);}
-            catch(IllegalArgumentException|IllegalStateException expected){check(expected.toString().contains(rejection),"specific rejection: "+expected);}
+            catch(IllegalArgumentException|IllegalStateException expected){
+                check(expected.toString().contains(rejection),"specific rejection: "+expected);
+                if(mode.equals("missing-root"))check(expected.toString().contains("mod=unreadable-cache.jar root=file:")
+                        &&expected.toString().contains("provider=file entry=<root>"),"file failure includes source URI and resource entry");
+            }
             check(parse.ordinal()==21&&thunder.ordinal()==21,"rejected without ordinal writes");
             check(Reflect.getStatic(DebuffType.class,"$VALUES")==values,"array retained on reject");
             check(NativeSwitch.$SwitchMap$com$tearhpi$immortal$effect$DebuffType==nativeSwitch,"switch retained on reject");

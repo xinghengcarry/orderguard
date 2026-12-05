@@ -12,6 +12,8 @@ parser.add_argument('--skip-planner',action='store_true')
 parser.add_argument('--inventor',type=Path,help='Use actual InvDebuff bytecode; mocks only other inventor classes needed by injector')
 parser.add_argument('--cataclysm',type=Path,help='Actual cataclysm archive; transform core with its actual DebuffTypeMixin')
 parser.add_argument('--baseline-release',type=Path,help='Old candidate expected to reject the actual combined injector result')
+parser.add_argument('--file-layout',choices=['zip','forge','forge-jij','forge-jij-deep'],default='zip',help='Use real Forge ModFile and mounted nested archives')
+parser.add_argument('--archive-baseline',type=Path,help='0.4.2 candidate expected to reproduce empty-path FileNotFoundException')
 args=parser.parse_args()
 core=args.core.resolve(strict=True)
 version=re.search(r'^mod_version=(.+)$',(PROJECT/'gradle.properties').read_text('utf-8'),re.M).group(1)
@@ -70,6 +72,8 @@ cp=os.pathsep.join(map(str,dict.fromkeys([classes,release,forge,*jars])))
 if args.cataclysm:cp+=os.pathsep+str(args.cataclysm.resolve())
 env=dict(os.environ,JAVA_TOOL_OPTIONS='-Dfile.encoding=UTF-8',PYTHONIOENCODING='utf-8')
 report={'status':'FAIL','candidate':str(release),'candidateSha256':sha256_file(release),'core':describe_core(core,require_supported=True),'scope':'offline release entry + unchanged core enum; mock game lifecycle, no native Forge startup','steps':[]}
+report['fileLayout']=args.file_layout
+if args.archive_baseline:report.update(archiveBaseline=str(args.archive_baseline.resolve()),archiveBaselineSha256=sha256_file(args.archive_baseline))
 if args.inventor:report.update(inventor=str(args.inventor.resolve()),inventorSha256=sha256_file(args.inventor),valuesTailScope='synthetic hypothesis; actual cataclysm Mixin unavailable')
 if args.cataclysm:report.update(cataclysm=str(args.cataclysm.resolve()),cataclysmSha256=sha256_file(args.cataclysm),scope='offline release entry + actual core transformed by actual cataclysm Mixin; actual inventor injector; mock game lifecycle, no native Forge startup',valuesTailScope='actual cataclysm DebuffTypeMixin, actual Mixin transformer; game lifecycle and six career raw appends remain fixtures')
 if args.baseline_release:report.update(baselineRelease=str(args.baseline_release.resolve()),baselineReleaseSha256=sha256_file(args.baseline_release))
@@ -83,8 +87,18 @@ try:
     arg=out/'javac.args';arg.write_text('\n'.join('"'+p.replace('\\','/')+'"' for p in params),encoding='utf-8')
     run('compile',['D:/java17/bin/javac.exe','@'+str(arg)])
     fixture=out/'cache-fixtures.jar'
+    nested=args.file_layout.startswith('forge-jij')
+    def metadata(modid):
+        return f'modLoader="javafml"\nloaderVersion="[47,)"\nlicense="MIT"\n[[mods]]\nmodId="{modid}"\nversion="1.0"\ndisplayName="Cache test"\n'
     with zipfile.ZipFile(fixture,'w',zipfile.ZIP_DEFLATED) as jar:
-        for path in classes.rglob('DebuffRepairIntegration*.class'):jar.write(path,path.relative_to(classes).as_posix())
+        jar.writestr('META-INF/mods.toml',metadata('cachefixture'))
+        for path in classes.rglob('DebuffRepairIntegration*.class'):
+            if not nested or not any(s in path.name for s in ['$OccupiedSwitch','$CollectionsCache']):jar.write(path,path.relative_to(classes).as_posix())
+    if nested:
+        with zipfile.ZipFile(out/'cache-fixtures-second.jar','w',zipfile.ZIP_DEFLATED) as jar:
+            jar.writestr('META-INF/mods.toml',metadata('cachefixturesecond'))
+            for path in classes.rglob('DebuffRepairIntegration*.class'):
+                if any(s in path.name for s in ['$OccupiedSwitch','$CollectionsCache']):jar.write(path,path.relative_to(classes).as_posix())
     tail=out/'values-tail';enum='com/tearhpi/immortal/effect/DebuffType.class'
     if 'inventor-values-tail' in args.cases:run('prepare-values-tail',['D:/java17/bin/java.exe','-cp',cp,'PrepareDebuffValuesFixture',str(classes/enum),str(tail/enum)])
     transformed=out/'actual-cataclysm'
@@ -93,7 +107,7 @@ try:
         (classes/'audit-cataclysm-debuff.json').write_text(json.dumps(config))
         run('actual-cataclysm-mixin',['D:/java17/bin/java.exe','-cp',cp,'CataclysmDebuffTransformer',str(transformed)])
     for java in [17,21]:
-        base=[f'D:/java{java}/bin/java.exe','--add-opens','java.base/java.lang.invoke=ALL-UNNAMED','--add-exports','java.base/sun.security.util=ALL-UNNAMED','-cp',cp]
+        base=[f'D:/java{java}/bin/java.exe',f'-Dordinal.fileLayout={args.file_layout}','--add-opens','java.base/java.lang.invoke=ALL-UNNAMED','--add-exports','java.base/sun.security.util=ALL-UNNAMED','-cp',cp]
         if not args.skip_planner:run(f'planner-java{java}',base+['com.immortaladdon.orderguard.debuff.DebuffOrdinalHarness'])
         for case in args.cases:
             command=base.copy()
@@ -105,6 +119,10 @@ try:
             if args.baseline_release and case=='inventor-actual-cataclysm':
                 old=command.copy();old[-1]=old[-1].replace(str(release),str(args.baseline_release.resolve()));old.insert(1,'-Dordinal.expectOldRejection=true')
                 run(f'baseline-actual-cataclysm-java{java}',old+harness)
+            if args.archive_baseline and case in ['repair','inventor-actual-cataclysm']:
+                if not nested:raise ValueError('archive baseline requires nested file layout')
+                old=command.copy();old[-1]=old[-1].replace(str(release),str(args.archive_baseline.resolve()));old.insert(1,'-Dordinal.expectArchiveFailure=true')
+                run(f'archive-baseline-{case}-java{java}',old+harness)
             run(f'{case}-java{java}',command+harness)
     if sha256_file(release)!=report['candidateSha256'] or sha256_file(core)!=report['core']['sha256']:raise RuntimeError('Inputs changed during tests')
     report['status']='PASS'

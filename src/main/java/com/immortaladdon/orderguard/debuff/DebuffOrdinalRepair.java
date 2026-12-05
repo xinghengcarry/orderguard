@@ -7,7 +7,6 @@ import com.tearhpi.immortal.effect.DebuffType;
 import java.lang.reflect.Field;
 import java.nio.file.*;
 import java.util.*;
-import java.util.jar.JarFile;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.objectweb.asm.ClassReader;
@@ -127,21 +126,29 @@ final class DebuffOrdinalRepair {
             }
         };
     }
-    /** Reads actual loaded mod archives, including the core; never runs holder initializers. */
+    /** Reads Forge-owned resource roots, including nested jars; never runs holder initializers. */
     private static void scanCaches(OrdinalRepairPlan plan,List<OrdinalRepairPlan.Change> changes) {
         ModList mods=Objects.requireNonNull(ModList.get(),"Forge mod list unavailable for debuff cache audit");
-        Set<Path> seen=new HashSet<>();
-        try {
-            for(var file:mods.getModFiles()) {
-                Path path=file.getFile().getFilePath();
-                if(!seen.add(path))continue;
-                // Runtime repair is for packaged releases. Do not silently skip dev directories.
-                if(!Files.isRegularFile(path))throw new IllegalStateException("Debuff cache scan requires a mod archive: "+path);
-                try(JarFile jar=new JarFile(path.toFile())) {
-                    var entries=jar.entries();
-                    while(entries.hasMoreElements()) {
-                        var entry=entries.nextElement();if(!entry.getName().endsWith(".class"))continue;
-                        byte[] bytes;try(var in=jar.getInputStream(entry)){bytes=in.readAllBytes();}
+        Set<java.net.URI> seen=new HashSet<>();
+        int archives=0,classes=0,holders=0;
+        for(var info:mods.getModFiles()) {
+            var file=info.getFile();
+            String source="mod="+file.getFileName(),entry="<root>";
+            try {
+                // getFilePath() can be a jij: PathPath with an empty toString(). Its
+                // toFile() loses the provider and cannot open the nested archive.
+                // Forge already owns the mounted view; close only our walk stream.
+                Path root=file.findResource("");
+                var uri=root.toUri();
+                source+=" root="+uri+" provider="+root.getFileSystem().provider().getScheme();
+                if(!seen.add(uri))continue;
+                if(!Files.isDirectory(root))throw new IllegalStateException("Mod resource root unavailable");
+                archives++;
+                try(var paths=Files.walk(root)) {
+                    var entries=paths.filter(path->path.toString().endsWith(".class")).iterator();
+                    while(entries.hasNext()) {
+                        Path path=entries.next();entry=root.relativize(path).toString();
+                        byte[] bytes=Files.readAllBytes(path);classes++;
                         if(!new String(bytes,java.nio.charset.StandardCharsets.ISO_8859_1).contains(ENUM))continue;
                         ClassNode node=new ClassNode();new ClassReader(bytes).accept(node,ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
                         var candidates=node.fields.stream().filter(f->(f.access&Opcodes.ACC_STATIC)!=0
@@ -151,6 +158,7 @@ final class DebuffOrdinalRepair {
                         Class<?> holder;
                         try {holder=Class.forName(node.name.replace('/','.'),false,DebuffOrdinalRepair.class.getClassLoader());}
                         catch(ClassNotFoundException|NoClassDefFoundError unavailable){continue;} // stripped client class cannot own live state on a server
+                        holders++;
                         for(var candidate:candidates) {
                             Field field=Reflect.field(holder,candidate.name);
                             if(field==null)throw new IllegalStateException("Debuff cache field unavailable: "+node.name+"."+candidate.name);
@@ -174,7 +182,10 @@ final class DebuffOrdinalRepair {
                         }
                     }
                 }
+            } catch(java.io.IOException|RuntimeException|LinkageError failure) {
+                throw new IllegalStateException("Debuff cache audit failed: "+source+" entry="+entry+": "+failure,failure);
             }
-        } catch(java.io.IOException failure){throw new IllegalStateException("Debuff cache audit failed",failure);}
+        }
+        OrderGuardMod.LOG.info("[OGHUD-ORDINAL] CACHE-AUDIT files={} classes={} holders={}",archives,classes,holders);
     }
 }
