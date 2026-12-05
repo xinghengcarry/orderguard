@@ -8,18 +8,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 异常状态枚举表（{@code DebuffType}）—— <b>只审计，不重排</b>。
- *
- * <p>为什么不重排：{@code MobMixin} 在类初始化时就把
- * {@code IMMORTAL_DEBUFF_TYPES = DebuffType.values()} 与
- * {@code IMMORTAL_DEBUFF_LEVEL_KEYS[ordinal]} 建成了定长数组，
- * {@code ExtraMobNameTag} 还有 {@code DEBUFFS} / {@code DEBUFF_TEXTURES}。
- * Mob 类在本模组拿到控制权之前就已经加载并初始化，这些数组已经按旧 ordinal 定型；
- * 此时改 ordinal 会得到「图标和等级对不上」的隐性错乱，而且
- * {@code Mask} 是走 {@code SynchedEntityData} 同步的位掩码 —— 错位后客户端显示的是别人的 debuff。</p>
- *
- * <p>所以这里只做两件事：把顺序与指纹写进报告、在双端不一致时给出明确告警，
- * 把「要不要重排 DebuffType」留给人来决策（真要做，需要一并重建上面那三张数组）。</p>
+ * 异常状态枚举表（{@code DebuffType}）只审计，不参与通用枚举排序。
+ * <p>0.4.2 的启动期 ordinal 修复由 DebuffSafety 单独执行：保留数组位置，
+ * 在身份、原生段和已知缓存检查通过后对齐扩展 ordinal，并同步 Mob 与枚举缓存。
+ * HUD 显示排序仍只改变显示顺序，联机字典使用稳定效果 ID。</p>
  */
 public final class DebuffTable implements ManagedTable {
 

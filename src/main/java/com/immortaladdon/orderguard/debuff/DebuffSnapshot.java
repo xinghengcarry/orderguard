@@ -18,7 +18,10 @@ public final class DebuffSnapshot {
         Set<String> names = new HashSet<>();
         for (int i=0;i<values.length;i++) {
             DebuffType type = values[i];
-            if (type == null || type.ordinal() != i || !names.add(type.name())) throw new IllegalStateException("Debuff ordinal/index damaged at " + i);
+            if (type == null) throw new IllegalStateException("Debuff null entry at index=" + i);
+            if (!names.add(type.name())) throw new IllegalStateException("Debuff duplicate name at index=" + i + " name=" + type.name());
+            if (type.ordinal() != i) throw new IllegalStateException("Debuff ordinal/index damaged at " + i
+                    + " name=" + type.name() + " actualOrdinal=" + type.ordinal() + " expectedOrdinal=" + i);
             var key = ForgeRegistries.MOB_EFFECTS.getKey(type.effect());
             if (key == null) throw new IllegalStateException("Unregistered debuff: " + type.name());
             entries.add(new DebuffContract.Entry(key.toString(), type.isLeveled(), type.isPowerful(), type.maxLevel()));

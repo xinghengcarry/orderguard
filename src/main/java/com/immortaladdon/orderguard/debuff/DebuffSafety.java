@@ -12,6 +12,7 @@ public final class DebuffSafety {
     private DebuffSafety() {}
     public static void validateLocal() {
         if(!HudAccess.class.isAssignableFrom(net.minecraft.world.entity.Mob.class))throw new IllegalStateException("Required HUD adapter was not applied");
+        DebuffOrdinalRepair.prepare();
         DebuffSnapshot.capture();
     }
     public static boolean start(MinecraftServer owner) {
