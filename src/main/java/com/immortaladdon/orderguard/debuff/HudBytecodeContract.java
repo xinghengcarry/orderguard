@@ -56,6 +56,7 @@ public final class HudBytecodeContract {
         }
         return parts;
     }
+
     private static void putUnique(Map<String,String> parts,String key,String digest) {
         if(parts.putIfAbsent(key,digest)!=null)throw new IllegalArgumentException("Duplicate HUD member: "+key);
     }

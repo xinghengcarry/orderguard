@@ -29,6 +29,7 @@ public final class HudMixinHarness {
             if(target.endsWith(".Mob")) {
                 var sync=node.methods.stream().filter(m->m.name.endsWith("immortal$syncDebuffHudData")).findFirst().orElseThrow();
                 check(calls(sync,"sync")==1,"one new producer invocation");
+                check(Arrays.stream(sync.instructions.toArray()).noneMatch(i->i instanceof MethodInsnNode c&&c.owner.equals("com/tearhpi/immortal/patch/JcompatHud")),"reviewed helper is fully replaced");
                 for(var ins:sync.instructions)check(ins.getOpcode()!=Opcodes.ISHL,"no old shift loop");
                 check(node.interfaces.contains("com/immortaladdon/orderguard/debuff/HudAccess"),"HUD carrier accessor");
                 for(String name:List.of("immortal$hasSyncedDebuff","immortal$getSyncedDebuffLevel","immortal$getSyncedDebuffMask"))

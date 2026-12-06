@@ -69,7 +69,11 @@ with zipfile.ZipFile(development, 'w', zipfile.ZIP_DEFLATED) as jar:
             assert '${' not in text, name
             data = text.encode('utf-8')
         jar.writestr(name, data)
-    jar.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\r\nMixinConfigs: orderguard.mixins.json\r\nImplementation-Version: ' + version + '\r\n\r\n')
+    mixins = re.search(r"'MixinConfigs'\s*:\s*'([^']+)'", (project / 'build.gradle').read_text('utf-8')).group(1)
+    for name in mixins.split(','):
+        if not (project / 'src/main/resources' / name.strip()).is_file():
+            raise ValueError('Missing production Mixin configuration: ' + name)
+    jar.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\r\nMixinConfigs: ' + mixins + '\r\nImplementation-Version: ' + version + '\r\n\r\n')
 remapper = options.gradle_home / 'caches/forge_gradle/maven_downloader/net/minecraftforge/ForgeAutoRenamingTool/1.0.2/ForgeAutoRenamingTool-1.0.2-all.jar'
 mappings = project / 'build/reobfJar/mappings.tsrg'
 release = project / 'build/libs' / f'immortal-序衡.{version}.jar'

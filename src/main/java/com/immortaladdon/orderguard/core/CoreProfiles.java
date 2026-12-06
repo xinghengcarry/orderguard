@@ -9,7 +9,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
-/** 不依赖游戏初始化的核心身份与基线目录。四个原始类必须共同匹配同一份记录。 */
+/** 原生注册基线；历史指纹目录仅供离线核验和诊断，不用于运行时准入。 */
 public final class CoreProfiles {
     public static final List<String> CLASSES = List.of(
             "com/tearhpi/immortal/profession/Profession.class",
@@ -39,6 +39,7 @@ public final class CoreProfiles {
         }
     }
 
+    /** Historical fixture identification only; production uses fromNative. */
     public static Profile select(Map<String, String> actual) throws IOException {
         if (!actual.keySet().equals(new HashSet<>(CLASSES)))
             throw new IllegalStateException("核心原始类指纹不完整");
@@ -67,6 +68,12 @@ public final class CoreProfiles {
             tables.put(table, keys);
         }
         return new Profile(id, root.get("coreVersion").getAsString(), tables);
+    }
+
+    /** Production selection uses native identities/order, not implementation hashes. */
+    public static Profile fromNative(Map<String,byte[]> raw) throws IOException {
+        var tables=CoreNativeOrder.read(raw);
+        return new Profile("native-registration","当前核心原生注册顺序",tables);
     }
 
     private static JsonObject read(String path) throws IOException {

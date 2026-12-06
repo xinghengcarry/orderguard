@@ -1,7 +1,5 @@
 package com.immortaladdon.orderguard.debuff;
 
-import com.google.gson.JsonParser;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.*;
@@ -13,38 +11,14 @@ public final class HudAdapterPlugin implements IMixinConfigPlugin, Opcodes {
     private static final org.apache.logging.log4j.Logger LOG=org.apache.logging.log4j.LogManager.getLogger("OrderGuard/HUD");
     private record Resource(byte[] bytes,String source) {}
     public void onLoad(String pkg) {
-        String context="plugin="+getClass().getProtectionDomain().getCodeSource();
         try {
-            var rawManifest=resource("orderguard","data/orderguard/hud-hotfix1.json");
-            var contractManifest=resource("orderguard","data/orderguard/hud-public13-contract.json");
-            context+=" rawManifest="+rawManifest.source()+" contractManifest="+contractManifest.source();
-            var hashes=JsonParser.parseString(new String(rawManifest.bytes(),StandardCharsets.UTF_8)).getAsJsonObject();
-            var document=JsonParser.parseString(new String(contractManifest.bytes(),StandardCharsets.UTF_8)).getAsJsonObject();
-            if(document.get("schema").getAsInt()!=1)throw new IllegalStateException("Unsupported HUD contract schema");
-            var contracts=document.getAsJsonObject("classes");
-            var required=new HashSet<>(HudBytecodeContract.CLASSES);
-            if(!hashes.keySet().equals(required)||!contracts.keySet().equals(required))
-                throw new IllegalStateException("Incomplete HUD compatibility manifest");
-            int relaxed=0;
-            for(String entry:HudBytecodeContract.CLASSES) {
-                Resource raw=resource("immortal",entry);
-                String actual=HudBytecodeContract.sha256(raw.bytes()),expected=hashes.get(entry).getAsString();
-                String detail="entry="+entry+" source="+raw.source()+" actual="+actual+" expected="+expected;
-                context+="\n"+detail;
-                if(actual.equals(expected))continue;
-                var wanted=new TreeMap<String,String>();
-                contracts.getAsJsonObject(entry).entrySet().forEach(e->wanted.put(e.getKey(),e.getValue().getAsString()));
-                if(!wanted.containsKey("class")||wanted.size()<2||wanted.values().stream().anyMatch(v->!v.matches("[0-9a-f]{64}")))
-                    throw new IllegalStateException("Invalid HUD bytecode contract: "+entry);
-                var differences=HudBytecodeContract.differences(wanted,HudBytecodeContract.fingerprint(entry,raw.bytes()));
-                if(!differences.isEmpty())throw new IllegalStateException("HUD contract incompatible: "+detail+" differences="+differences);
-                relaxed++;
-                LOG.warn("[OGHUD-COMPAT] BYTECODE_EQUIVALENT: {}",detail);
-            }
-            LOG.info("[OGHUD-COMPAT] PASS: {} exact, {} bytecode-equivalent; {}",required.size()-relaxed,relaxed,context);
+            var classes=new LinkedHashMap<String,byte[]>();
+            for(String entry:HudBytecodeContract.CLASSES)classes.put(entry,resource("immortal",entry).bytes());
+            HudCapabilities.check(classes);
+            LOG.info("[OGHUD-COMPAT] CAPABILITIES_PASS: HUD fields and callable interfaces available; no core hash gate");
         } catch(Exception failure) {
-            LOG.error("[OGHUD-COMPAT] REJECT: {}",context,failure);
-            throw new org.spongepowered.asm.mixin.throwables.MixinError("序衡 HUD 适配校验未通过；详见 [OGHUD-COMPAT] 的具体原因、资源路径、哈希及差异成员",failure);
+            LOG.error("[OGHUD-COMPAT] UNSUPPORTED_API: {}",failure.toString());
+            throw new org.spongepowered.asm.mixin.throwables.MixinError("序衡 HUD 所需接口不可用："+failure.getMessage(),failure);
         }
     }
     private Resource resource(String modId,String name)throws Exception {

@@ -51,7 +51,7 @@ public final class MultiCoreHarness {
             finish(expected, scenario); return;
         }
         Baseline.load();
-        check(Baseline.profileId().equals(expected), "actual Forge source selects expected profile");
+        check(Baseline.profileId().equals("native-registration"), "actual Forge source selects native registration order without hash admission");
         check(Baseline.signatures().size() == 4 && Baseline.error() == null, "complete raw signatures retained");
         for (String id : original.keySet()) check(original.get(id).equals(Baseline.of(id)), "original runtime table matches entire baseline: " + id);
         Map<String, String> hashes = new LinkedHashMap<>(Baseline.signatures());
@@ -112,7 +112,7 @@ public final class MultiCoreHarness {
         OrderGuard.normalize("serverStart", true);
         check(OrderGuard.frozen().equals(canonical), "local layout restored after host");
         var report = JsonParser.parseString(Files.readString(OrderReport.reportPath())).getAsJsonObject();
-        check(report.get("coreProfile").getAsString().equals(expected) && report.getAsJsonObject("coreClassSha256").size() == 4, "profile diagnosis in report");
+        check(report.get("coreProfile").getAsString().equals("native-registration") && report.getAsJsonObject("coreClassSha256").size() == 4, "profile diagnosis in report");
         finish(expected, scenario);
     }
     private static Map<String, List<String>> actual() {

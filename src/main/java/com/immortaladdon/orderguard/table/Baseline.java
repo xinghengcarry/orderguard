@@ -10,7 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 从 Forge 实际加载的核心原始类识别基线；未知核心绝不回退到旧名单。 */
+/** 从实际核心的原生注册身份与顺序读取基线，哈希仅用于诊断。 */
 public final class Baseline {
     private static CoreProfiles.Profile selected;
     private static final Map<String, String> signatures = new LinkedHashMap<>();
@@ -31,10 +31,13 @@ public final class Baseline {
             var file = ForgeCoreSource.loadedFile();
             source = file.getFilePath().toString();
             // 直接读取归属 immortal 的模组文件；不读取已被 AT/Mixin 改写的运行时类。
+            var raw = new LinkedHashMap<String, byte[]>();
             for (String name : CoreProfiles.CLASSES) {
-                signatures.put(name, CoreProfiles.sha256(Files.readAllBytes(file.findResource(name.split("/")))));
+                byte[] bytes = Files.readAllBytes(file.findResource(name.split("/")));
+                raw.put(name, bytes);
+                signatures.put(name, CoreProfiles.sha256(bytes));
             }
-            var profile = CoreProfiles.select(signatures);
+            var profile = CoreProfiles.fromNative(raw);
             OrderGuardMod.LOG.info("[序衡] 核心基线 {}（{}）：职业 {} / 天赋 {} / 词条 {} / 减益 {}",
                     profile.id(), profile.coreVersion(), profile.of("profession").size(),
                     profile.of("talent").size(), profile.of("tags").size(), profile.of("debuff").size());

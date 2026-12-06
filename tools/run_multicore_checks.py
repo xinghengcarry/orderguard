@@ -134,7 +134,7 @@ def main():
     result['cores'] = [{'name': name, 'expectedProfile': expected, 'path': str(raw), 'status': 'SKIP',
                         'reason': 'Not executed: prerequisite or earlier stage failed'}
                        for name, expected, raw, _ in declared]
-    scenario_names = ['at', 'mixin', 'normal', 'missing', 'noforge', 'unknown', 'rollback', 'menu-layouts']
+    scenario_names = ['at', 'mixin', 'normal', 'missing', 'noforge', 'hash-changed', 'rollback', 'menu-layouts']
     if args.compare_baseline_matrix:
         scenario_names.append('baseline-layouts')
     labels = ['compile', *[name + '-' + scenario for name, _, _, _ in declared for scenario in scenario_names]]
@@ -239,33 +239,21 @@ def main():
 
                 for scenario in ['normal', 'missing', 'noforge']:
                     launch(raw, 'MultiCoreHarness', [profile, scenario, out / name / scenario], name + '-' + scenario)
-                # A supported tuple (e.g. public13 <-> hotfix1) is not an unknown
-                # mixture. Choose a genuinely unmatched tuple, or tamper one raw
-                # class when no suitable foreign profile was explicitly supplied.
+                # Rebuilt core implementation bytes must not gate sorting. Keep the
+                # same native registrations and exercise Baseline's production path.
                 unknown = out / (name + '-mixed.jar')
                 talent_key = next(key for key in names if key.endswith('/Talent.class'))
                 with zipfile.ZipFile(raw) as base:
                     contents = {key: base.read(key) for key in names}
-                fixture_kind = 'tampered_class'
-                for _, other_profile, other, _ in available:
-                    if other_profile == profile:
-                        continue
-                    with zipfile.ZipFile(other) as archive:
-                        candidate = dict(contents, **{talent_key: archive.read(talent_key)})
-                    hashes = {key: hashlib.sha256(value).hexdigest() for key, value in candidate.items()}
-                    if not any(entry['classes'] == hashes for entry in catalog):
-                        contents = candidate
-                        fixture_kind = 'mixed_profiles'
-                        break
-                if fixture_kind == 'tampered_class':
-                    contents[talent_key] += b'orderguard-unknown-fingerprint-fixture'
+                fixture_kind = 'changed_build_bytes'
+                contents[talent_key] += b'orderguard-unknown-fingerprint-fixture'
                 with zipfile.ZipFile(unknown, 'w') as target:
                     for key, data in contents.items():
                         target.writestr(key, data)
                 if describe_core(unknown)['profile'] is not None:
                     raise AssertionError('Unknown fingerprint fixture unexpectedly matches a supported tuple')
                 item['unknownFixture'] = {'path': str(unknown), 'kind': fixture_kind, 'sha256': sha256_file(unknown)}
-                launch(unknown, 'MultiCoreHarness', [profile, 'unknown', out / name / 'unknown'], name + '-unknown')
+                launch(unknown, 'MultiCoreHarness', [profile, 'patched', out / name / 'hash-changed'], name + '-hash-changed')
                 launch(raw, 'BoundaryHarness', ['host-rollback', out / name / 'rollback.json'], name + '-rollback')
                 launch(raw, 'LayoutEquivalenceHarness', [out / name / 'menu-layouts.json'], name + '-menu-layouts')
                 if baseline_snapshots is not None:

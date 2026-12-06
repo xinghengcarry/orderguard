@@ -34,14 +34,14 @@ commands=[('compile',['D:/java17/bin/javac.exe','@'+str(arg)],True),
  ('gate-mutations',['D:/java17/bin/java.exe','-cp',cp,'HudGateHarness','test',str(core),str(contract),str(fixtures)],True)]
 for variant in ['equivalent','missing-getter','new-writer','changed-wire-key','changed-injection','changed-unrelated-injection','changed-cache','changed-marks']:
  fixture_cp=os.pathsep.join(map(str,[fixtures/variant,*classpath]))
- commands.append(('gate-'+variant,['D:/java17/bin/java.exe','-cp',fixture_cp,'HudGateHarness','probe'],variant=='equivalent'))
+ commands.append(('gate-'+variant,['D:/java17/bin/java.exe','-cp',fixture_cp,'HudGateHarness','probe'],variant not in ['missing-getter','changed-cache']))
 equivalent_cp=os.pathsep.join(map(str,[fixtures/'equivalent',*classpath]))
 commands.append(('equivalent-mixin',['D:/java17/bin/java.exe','-cp',equivalent_cp,'HudMixinHarness',str(out/'equivalent-transformed')],True))
 for java in [17,21]:
  commands.append((f'forge-read-java{java}',[f'D:/java{java}/bin/java.exe','--add-opens','java.base/java.lang.invoke=ALL-UNNAMED','--add-exports','java.base/sun.security.util=ALL-UNNAMED','-cp',cp,'HudForgeReadHarness',str(core),str(release)],True))
 shadow=fixtures/'shadow-resources'
 shadow_cp=os.pathsep.join(map(str,[shadow,*classpath]))
-for label,selected_core,accept in [('resource-shadow',core,True),('equivalent',fixtures/'forge-equivalent.jar',True),('changed-injection',fixtures/'forge-changed-injection.jar',False)]:
+for label,selected_core,accept in [('resource-shadow',core,True),('equivalent',fixtures/'forge-equivalent.jar',True),('changed-injection',fixtures/'forge-changed-injection.jar',True)]:
  commands.append(('forge-'+label,['D:/java17/bin/java.exe','--add-opens','java.base/java.lang.invoke=ALL-UNNAMED','--add-exports','java.base/sun.security.util=ALL-UNNAMED','-cp',shadow_cp,'HudForgeReadHarness',str(selected_core),str(release)],accept))
 report={'candidate':str(release),'candidateSha256':sha256_file(release),'core':describe_core(core,require_supported=True),'status':'FAIL','steps':[]}
 try:
@@ -49,7 +49,7 @@ try:
   proc=subprocess.run(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,encoding='utf-8',errors='replace')
   (out/f'{label}.log').write_text(proc.stdout,encoding='utf-8')
   ok=(proc.returncode==0)==should_pass
-  if not should_pass:ok=ok and '[OGHUD-COMPAT] REJECT' in proc.stdout and 'HUD contract incompatible:' in proc.stdout
+  if not should_pass:ok=ok and '[OGHUD-COMPAT] UNSUPPORTED_API' in proc.stdout
   print(f'{label}: {"PASS" if ok else "FAIL"} (exit {proc.returncode}, expected {"accept" if should_pass else "reject"})',flush=True)
   report['steps'].append({'step':label,'returncode':proc.returncode,'expectedAccept':should_pass,'status':'PASS' if ok else 'FAIL'})
   if not ok:
