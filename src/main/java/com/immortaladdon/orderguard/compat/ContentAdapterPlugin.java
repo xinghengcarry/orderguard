@@ -83,7 +83,10 @@ public final class ContentAdapterPlugin implements IMixinConfigPlugin, Opcodes {
         }
     }
     private static ClassNode raw(String name)throws Exception {
-        return MixinService.getService().getBytecodeProvider().getClassNode(name,false);
+        // Use the provider's supported inspection path. ModLauncher rejects
+        // runTransformers=false; its default path returns a ClassNode without
+        // defining or initializing the inspected class.
+        return MixinService.getService().getBytecodeProvider().getClassNode(name);
     }
     private static void unavailable(String target,String mixin,String reason) {
         String key=target+" <- "+mixin.substring(mixin.lastIndexOf('.')+1);

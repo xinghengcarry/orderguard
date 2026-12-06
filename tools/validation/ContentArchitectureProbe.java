@@ -7,9 +7,12 @@ import com.google.gson.JsonParser;
 import com.immortaladdon.orderguard.LayoutState;
 import com.immortaladdon.orderguard.OrderGuard;
 import com.immortaladdon.orderguard.OrderGuardMod;
+import com.immortaladdon.orderguard.compat.ContentAdapterPlugin;
 import com.immortaladdon.orderguard.content.ContentCategory;
 import com.immortaladdon.orderguard.content.ContentChangeService;
 import com.immortaladdon.orderguard.content.ContentIdentity;
+import com.immortaladdon.orderguard.content.ContentManagementCapabilities;
+import com.immortaladdon.orderguard.content.ContentRuntimeCapabilities;
 import com.immortaladdon.orderguard.content.ContentState;
 import com.immortaladdon.orderguard.content.ContentStatePort;
 import com.immortaladdon.orderguard.content.DcrAccess;
@@ -210,6 +213,8 @@ public final class ContentArchitectureProbe {
         run.details.put("authority", states(view.body()));
         run.details.put("diagnostic", DcrAccess.diagnostic());
         run.details.put("markerState", Files.isRegularFile(markerPath()) ? readMarker().get("state").getAsString() : "NONE");
+        run.details.put("launchUnsupportedAdapters", ContentAdapterPlugin.unsupportedAdapters());
+        run.details.put("runtimeUnsupportedAdapters", ContentRuntimeCapabilities.unsupportedAdapters());
         run.details.put("persistenceScope", "cached authoritative SavedData save plan; disk reload is verified only by verify-restart");
     }
     private ContentStatePort.View observe(Run run, String phase) throws Exception {
@@ -227,6 +232,8 @@ public final class ContentArchitectureProbe {
         String profession = ContentIdentity.canonical(requested);
         Set<String> loaded = loaded();
         run.check(loaded.contains(profession), "exercise profession is actually loaded");
+        run.check(ContentManagementCapabilities.disabledReason(profession).isEmpty(),
+                "real launch/runtime capability checks permit this profession: " + profession);
         ensureNoPendingMarker();
         ContentStatePort.View initial = observe(run, "before exercise");
         Map<String, Integer> originalState = states(initial.body());
@@ -240,7 +247,7 @@ public final class ContentArchitectureProbe {
                     int before = DcrAccess.queries(run.server).read().state().mask(profession);
                     int desired = target(before, category, enabled);
                     var outcome = change(run, actor(true, loaded), profession, category, enabled);
-                    run.check(outcome.success(), category + " " + enabled + ": explicit target succeeds");
+                    run.check(outcome.success(), category + " " + enabled + ": explicit target succeeds: " + outcome.message());
                     run.check(outcome.changed() == (before != desired), category + " " + enabled + ": changed reflects real authority delta");
                     ContentStatePort.View after = observe(run, category + " " + enabled);
                     run.check(after.state().mask(profession) == desired, category + " " + enabled + ": target mask confirmed");
@@ -292,7 +299,8 @@ public final class ContentArchitectureProbe {
     private ContentChangeService.Outcome change(Run run, ContentChangeService.Actor actor, String profession,
                                                 ContentCategory category, boolean enabled) {
         List<ContentChangeService.Outcome> published = new ArrayList<>();
-        var service = new ContentChangeService(DcrAccess.queries(run.server), DcrAccess.commands(run.server), published::add);
+        var service = new ContentChangeService(DcrAccess.queries(run.server), DcrAccess.commands(run.server), published::add,
+                ContentManagementCapabilities::disabledReason);
         var outcome = service.change(actor, new ContentChangeService.Request(profession, category, enabled));
         run.check(published.size() == 1 && published.get(0) == outcome, "service publishes exactly its final outcome");
         return outcome;

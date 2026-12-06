@@ -203,6 +203,9 @@ public final class SelfMixinHarness {
         public Class<?> findAgentClass(String name, boolean initialize) throws ClassNotFoundException { return findClass(name, initialize); }
         public ClassNode getClassNode(String name) throws ClassNotFoundException, IOException { return getClassNode(name, true); }
         public ClassNode getClassNode(String name, boolean transformers) throws ClassNotFoundException, IOException {
+            // Match the actual ModLauncher provider contract so this fixture
+            // cannot silently accept a mode that fails at game startup.
+            if (!transformers) throw new IllegalArgumentException("ModLauncher service does not currently support retrieval of untransformed bytecode");
             try (InputStream input = getResourceAsStream(name.replace('.', '/') + ".class")) {
                 if (input == null) throw new ClassNotFoundException(name);
                 ClassNode node = new ClassNode(); new ClassReader(input).accept(node, 0); return node;

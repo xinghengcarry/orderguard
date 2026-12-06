@@ -2,7 +2,7 @@
 
 永生 DLC 的内容排序、联机布局对齐、Debuff HUD 扩容与兼容检测模组。
 
-- 当前版本：0.4.5，适配永生公测 1.3-hotfix1
+- 当前版本：0.4.6，适配永生公测 1.3-hotfix1
 - Minecraft：1.20.1
 - Forge 工程版本：47.4.28
 - Java：17
@@ -19,7 +19,7 @@ $env:GRADLE_USER_HOME = 'D:/gradle-home'
 & .\gradlew.bat -g D:/gradle-home '-PcoreJar=D:/path/to/immortal-公测V1.3-hotfix1.jar' build
 ```
 
-产物：`build/libs/immortal-序衡.0.4.5.jar`。
+产物：`build/libs/immortal-序衡.0.4.6.jar`。
 
 统一离线构建与验证入口：
 
