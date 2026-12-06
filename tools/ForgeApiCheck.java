@@ -1,14 +1,12 @@
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
- * Forge 接线自检（不启动游戏）：确认序衡依赖的那几个「非公开但稳定」的点还在。
- *
- * <p>序衡的联机下发要挂 {@code NetworkInstance.addGatherListener}，而
- * {@code EventNetworkChannel} 没有公开的实例访问器，只能反射取私有字段。
- * 这类依赖一旦被 Forge 版本升级改掉，会在运行时静默失效（功能 2 只有客机侧生效），
- * 所以单列一个检查，升级 Forge 后先跑它。</p>
+ * Forge 公开登录接口自检（不启动游戏）。核对真实 API 与固定成品引用；
+ * 实际 query/ACK 行为由双通道传输专项检查，不在本静态探针中宣称。
  *
  * <p>用 {@code Class.forName(name, false, ...)} 只加载不初始化，不影响任何静态状态。</p>
  */
@@ -19,72 +17,66 @@ public final class ForgeApiCheck {
     public static void main(String[] args) throws Exception {
         ClassLoader loader = ForgeApiCheck.class.getClassLoader();
 
-        Class<?> channel = load(loader, "net.minecraftforge.network.event.EventNetworkChannel");
+        Class<?> channel = load(loader, "net.minecraftforge.network.simple.SimpleChannel");
+        Class<?> builder = load(loader, "net.minecraftforge.network.simple.SimpleChannel$MessageBuilder");
         Class<?> registry = load(loader, "net.minecraftforge.network.NetworkRegistry");
-        Class<?> instance = load(loader, "net.minecraftforge.network.NetworkInstance");
         Class<?> networkEvent = load(loader, "net.minecraftforge.network.NetworkEvent");
-        Class<?> gather = load(loader, "net.minecraftforge.network.NetworkEvent$GatherLoginPayloadsEvent");
         Class<?> login = load(loader, "net.minecraftforge.network.NetworkEvent$LoginPayloadEvent");
+        Class<?> connection = load(loader, "net.minecraft.network.Connection");
+        Class<?> location = load(loader, "net.minecraft.resources.ResourceLocation");
+        Class<?> context = load(loader, "net.minecraftforge.network.NetworkEvent$Context");
+        Class<?> direction = load(loader, "net.minecraftforge.network.NetworkDirection");
+        Class<?> handshake = load(loader, "net.minecraftforge.network.HandshakeHandler");
+        Class<?> handshakeConsumer = load(loader, "net.minecraftforge.network.HandshakeHandler$HandshakeConsumer");
         check("PlayerNegotiationEvent 可在进入世界前检查 Connection", () ->
-                load(loader,"net.minecraftforge.event.entity.player.PlayerNegotiationEvent").getMethod("getConnection") != null);
+                load(loader,"net.minecraftforge.event.entity.player.PlayerNegotiationEvent").getMethod("getConnection").getReturnType() == connection);
+        check("PlayerNegotiationEvent 接受本连接 Future 屏障", () ->
+                load(loader,"net.minecraftforge.event.entity.player.PlayerNegotiationEvent").getMethod("enqueueWork",java.util.concurrent.Future.class) != null);
+        check("NetworkRegistry.newSimpleChannel 公开可用", () ->
+                registry.getMethod("newSimpleChannel",location,Supplier.class,Predicate.class,Predicate.class).getReturnType() == channel);
+        check("SimpleChannel.messageBuilder 指定登录方向", () ->
+                channel.getMethod("messageBuilder",Class.class,int.class,direction).getReturnType() == builder);
+        check("MessageBuilder.loginIndex 绑定原生索引", () ->
+                builder.getMethod("loginIndex",Function.class,BiConsumer.class).getReturnType() == builder);
+        check("MessageBuilder.buildLoginPacketList 公开收集登录包", () ->
+                builder.getMethod("buildLoginPacketList",Function.class).getReturnType() == builder);
+        check("MessageBuilder 编解码与网络线程处理器可用", () ->
+                builder.getMethod("encoder",BiConsumer.class).getReturnType() == builder
+                && builder.getMethod("decoder",Function.class).getReturnType() == builder
+                && builder.getMethod("consumerNetworkThread",BiConsumer.class).getReturnType() == builder
+                && builder.getMethod("add").getReturnType() == void.class);
+        check("SimpleChannel.reply 保留 Context 查询索引", () ->
+                channel.getMethod("reply",Object.class,context) != null);
+        check("HandshakeHandler.packetNeedsResponse 公开校验待响应索引", () ->
+                handshake.getMethod("packetNeedsResponse",connection,int.class).getReturnType() == boolean.class);
+        check("HandshakeHandler.indexFirst 公开释放已验证索引屏障", () ->
+                handshake.getMethod("indexFirst",handshakeConsumer).getReturnType() == BiConsumer.class);
+        check("LoginPayloadEvent 是 NetworkEvent 子类", () -> networkEvent.isAssignableFrom(login));
 
-        check("EventNetworkChannel.instance 字段存在", () -> {
-            Field field = channel.getDeclaredField("instance");
-            return instance.isAssignableFrom(field.getType());
-        });
-
-        check("NetworkRegistry.instances 静态表存在", () -> {
-            Field field = registry.getDeclaredField("instances");
-            return java.util.Map.class.isAssignableFrom(field.getType());
-        });
-
-        check("NetworkInstance.addGatherListener(Consumer) 公开可用", () -> {
-            Method method = instance.getMethod("addGatherListener", Consumer.class);
-            return method.getParameterTypes()[0] == Consumer.class;
-        });
-
-        check("GatherLoginPayloadsEvent 不是 NetworkEvent 子类（所以要反射挂载）",
-                () -> !networkEvent.isAssignableFrom(gather));
-
-        check("LoginPayloadEvent 是 NetworkEvent 子类（所以能走 addListener）",
-                () -> networkEvent.isAssignableFrom(login));
-
-        check("GatherLoginPayloadsEvent.add(Buf, ResourceLocation, String) 存在", () -> {
-            Class<?> buf = load(loader, "net.minecraft.network.FriendlyByteBuf");
-            Class<?> rl = load(loader, "net.minecraft.resources.ResourceLocation");
-            Method method = gather.getMethod("add", buf, rl, String.class);
-            return method != null;
-        });
-
-        check("GatherLoginPayloadsEvent.add(..., boolean) 存在（不要求回执的那个重载）", () -> {
-            Class<?> buf = load(loader, "net.minecraft.network.FriendlyByteBuf");
-            Class<?> rl = load(loader, "net.minecraft.resources.ResourceLocation");
-            return gather.getMethod("add", buf, rl, String.class, boolean.class) != null;
-        });
-
-        // 语义断言不构造对象（那会连锁拉进 guava / DFU / fastutil 一堆依赖），
-        // 改为直接读 LayoutSync 的编译产物：常量池里必须以 4 参数描述符调用 add(...)。
-        // 这样谁把调用改回 3 参数版本，这里立刻红。
-        check("LayoutSync 以 4 参数 add(..., boolean) 下发布局（3 参数会卡死登录）", () -> {
-            java.nio.file.Path cls = java.nio.file.Paths.get(
-                    "build/classes/java/main/com/immortaladdon/orderguard/net/LayoutSync.class");
-            if (!java.nio.file.Files.exists(cls)) {
-                throw new IllegalStateException("先跑 gradlew build，找不到 " + cls);
+        String bytes;
+        if (args.length > 0) {
+            try (var jar = new java.util.jar.JarFile(args[0])) {
+                var entry = jar.getJarEntry("com/immortaladdon/orderguard/net/LayoutSync.class");
+                if (entry == null) throw new IllegalStateException("固定成品缺少 LayoutSync");
+                try (var input = jar.getInputStream(entry)) {
+                    bytes = new String(input.readAllBytes(),java.nio.charset.StandardCharsets.ISO_8859_1);
+                }
             }
-            String bytes = new String(java.nio.file.Files.readAllBytes(cls),
+        } else {
+            bytes = new String(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(
+                    "build/classes/java/main/com/immortaladdon/orderguard/net/LayoutSync.class")),
                     java.nio.charset.StandardCharsets.ISO_8859_1);
-            String fourArg = "(Lnet/minecraft/network/FriendlyByteBuf;"
-                    + "Lnet/minecraft/resources/ResourceLocation;Ljava/lang/String;Z)V";
-            String threeArg = "(Lnet/minecraft/network/FriendlyByteBuf;"
-                    + "Lnet/minecraft/resources/ResourceLocation;Ljava/lang/String;)V";
-            if (!bytes.contains(fourArg)) {
-                throw new IllegalStateException("没有找到 4 参数 add 调用");
-            }
-            if (bytes.contains(threeArg)) {
-                throw new IllegalStateException("仍有 3 参数 add 调用（needsResponse=true，会卡死登录）");
-            }
-            return true;
-        });
+        }
+        final String artifact = bytes;
+        check("LayoutSync 成品引用公开登录注册与索引 API", () ->
+                artifact.contains("net/minecraftforge/network/simple/SimpleChannel$MessageBuilder")
+                && artifact.contains("loginIndex") && artifact.contains("buildLoginPacketList")
+                && artifact.contains("consumerNetworkThread"));
+        check("LayoutSync 成品引用待响应校验与 ACK 屏障 API", () ->
+                artifact.contains("packetNeedsResponse") && artifact.contains("indexFirst"));
+        check("LayoutSync 成品不依赖旧私有握手反射", () ->
+                !artifact.contains("EventNetworkChannel") && !artifact.contains("GatherLoginPayloadsEvent")
+                && !artifact.contains("java/lang/reflect/") && !artifact.contains("getDeclaredField"));
 
         check("NetworkEvent.getPayload() 存在", () -> networkEvent.getMethod("getPayload") != null);
         check("NetworkEvent$Context#getNetworkManager() 存在",
@@ -95,7 +87,7 @@ public final class ForgeApiCheck {
         System.out.println();
         System.out.println(failures == 0
                 ? "FORGE API OK (" + checks + " checks)"
-                : failures + " / " + checks + " FAILED —— 升级 Forge 后需要修 LayoutSync.hookGather()");
+                : failures + " / " + checks + " FAILED —— Forge 公开登录接口或成品引用不兼容");
         if (failures > 0) {
             System.exit(1);
         }

@@ -14,6 +14,7 @@ parser.add_argument('--cataclysm',type=Path,help='Actual cataclysm archive; tran
 parser.add_argument('--baseline-release',type=Path,help='Old candidate expected to reject the actual combined injector result')
 parser.add_argument('--file-layout',choices=['zip','forge','forge-jij','forge-jij-deep'],default='zip',help='Use real Forge ModFile and mounted nested archives')
 parser.add_argument('--archive-baseline',type=Path,help='0.4.2 candidate expected to reproduce empty-path FileNotFoundException')
+parser.add_argument('--malformed-holder',choices=['unrelated','related','absent'],help='Unreadable class bytes recovered using a non-initializing real-holder probe')
 args=parser.parse_args()
 core=args.core.resolve(strict=True)
 version=re.search(r'^mod_version=(.+)$',(PROJECT/'gradle.properties').read_text('utf-8'),re.M).group(1)
@@ -93,12 +94,19 @@ try:
     with zipfile.ZipFile(fixture,'w',zipfile.ZIP_DEFLATED) as jar:
         jar.writestr('META-INF/mods.toml',metadata('cachefixture'))
         for path in classes.rglob('DebuffRepairIntegration*.class'):
-            if not nested or not any(s in path.name for s in ['$OccupiedSwitch','$CollectionsCache']):jar.write(path,path.relative_to(classes).as_posix())
+            if path.name=='DebuffRepairIntegration$UnmarkedCollections.class' and b'com/tearhpi/immortal/effect/DebuffType' in path.read_bytes():raise RuntimeError('Unmarked raw-cache fixture unexpectedly refers to DebuffType')
+            if not nested or not any(s in path.name for s in ['$OccupiedSwitch','$CollectionsCache']):
+                if args.malformed_holder=='unrelated' and path.name=='DebuffRepairIntegration$UnrelatedCache.class':
+                    jar.writestr(path.relative_to(classes).as_posix(),b'invalid com/tearhpi/immortal/effect/DebuffType java/util/EnumMap')
+                else:jar.write(path,path.relative_to(classes).as_posix())
+        if args.malformed_holder=='absent':jar.writestr('absent/Unused.class',b'invalid com/tearhpi/immortal/effect/DebuffType java/util/EnumMap')
     if nested:
         with zipfile.ZipFile(out/'cache-fixtures-second.jar','w',zipfile.ZIP_DEFLATED) as jar:
             jar.writestr('META-INF/mods.toml',metadata('cachefixturesecond'))
             for path in classes.rglob('DebuffRepairIntegration*.class'):
-                if any(s in path.name for s in ['$OccupiedSwitch','$CollectionsCache']):jar.write(path,path.relative_to(classes).as_posix())
+                if any(s in path.name for s in ['$OccupiedSwitch','$CollectionsCache']):
+                    if args.malformed_holder=='related' and path.name=='DebuffRepairIntegration$CollectionsCache.class':jar.writestr(path.relative_to(classes).as_posix(),b'invalid com/tearhpi/immortal/effect/DebuffType java/util/EnumMap')
+                    else:jar.write(path,path.relative_to(classes).as_posix())
     tail=out/'values-tail';enum='com/tearhpi/immortal/effect/DebuffType.class'
     if 'inventor-values-tail' in args.cases:run('prepare-values-tail',['D:/java17/bin/java.exe','-cp',cp,'PrepareDebuffValuesFixture',str(classes/enum),str(tail/enum)])
     transformed=out/'actual-cataclysm'

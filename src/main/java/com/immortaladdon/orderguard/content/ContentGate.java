@@ -7,23 +7,40 @@ import net.minecraft.server.level.ServerPlayer;
 /** 获取、技能与扩展接口复用同一份世界开关；第三方描述对象只读 handle。 */
 public final class ContentGate {
     private ContentGate() { }
-    private static final ClassValue<Method> HANDLES = new ClassValue<>() {
-        @Override protected Method computeValue(Class<?> type) {
-            try { return type.getMethod("handle"); }
-            catch (NoSuchMethodException missing) { throw new IllegalArgumentException("扩展描述缺少 handle：" + type.getName(), missing); }
+    private record HandleAccess(Method method) { }
+    private static final ClassValue<HandleAccess> HANDLES = new ClassValue<>() {
+        @Override protected HandleAccess computeValue(Class<?> type) {
+            try {
+                Method method = type.getMethod("handle");
+                if (!Profession.class.isAssignableFrom(method.getReturnType())) throw new NoSuchMethodException("handle() -> Profession");
+                return new HandleAccess(method);
+            }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError missing) {
+                ContentRuntimeCapabilities.unsupported(null, "扩展描述缺少可用 handle()：" + type.getName());
+                return new HandleAccess(null);
+            }
         }
     };
+    public static boolean inspect(Class<?> type) { return HANDLES.get(type).method() != null; }
     public static boolean allowed(String owner, ContentCategory category) { return !DcrAccess.disabled(owner, category); }
     public static boolean allowed(Profession profession, ContentCategory category) { return profession == null || allowed(profession.name(), category); }
     public static boolean current(ServerPlayer player, ContentCategory category) { return player == null || allowed(ProfessionService.profession(player), category); }
     public static boolean talent(Talent talent) { return talent == null || allowed(talent.theme(), ContentCategory.TALENT); }
     public static Object handle(Object spec) {
         if (spec == null) return null;
-        try { return HANDLES.get(spec.getClass()).invoke(spec); }
-        catch (ReflectiveOperationException failure) { throw new IllegalStateException("读取 DLC handle 失败", failure); }
+        if (spec instanceof Profession profession) return profession;
+        Method method = HANDLES.get(spec.getClass()).method();
+        if (method == null) return null;
+        try { return method.invoke(spec); }
+        catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            ContentRuntimeCapabilities.unsupported(null, "读取 DLC handle 失败：" + spec.getClass().getName());
+            return null;
+        }
     }
     public static boolean professionSpec(Object spec, ContentCategory category) {
         Object value = handle(spec);
+        // An unknown owner cannot bypass a disable whose identity we cannot reliably recover.
+        if (spec != null && !(value instanceof Profession)) return !DcrAccess.state().anyDisabled(category);
         return !(value instanceof Profession profession) || allowed(profession, category);
     }
 }

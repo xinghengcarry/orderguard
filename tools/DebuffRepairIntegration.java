@@ -42,6 +42,16 @@ public final class DebuffRepairIntegration {
         public static EnumMap<DebuffType,String> map;
         public static EnumSet<DebuffType> set;
     }
+    @SuppressWarnings("rawtypes")
+    public static final class UnmarkedCollections {
+        public static EnumMap map;
+        public static EnumSet set;
+    }
+    public static final class UnrelatedCache {
+        enum Other { A }
+        public static final EnumMap<Other,String> map=new EnumMap<>(Other.class);
+        static DebuffType marker;
+    }
     public static final class Dormant {
         public static EnumMap<DebuffType,String> map;
         static {System.setProperty("ordinal.fixture.initialized","yes");if(true)throw new AssertionError("scanner initialized dormant holder");}
@@ -139,6 +149,7 @@ public final class DebuffRepairIntegration {
     }
     static void run(String mode)throws Exception {
         DebuffType[] nativeValues=DebuffType.values();check(nativeValues.length==20,"actual core native count");
+        UnrelatedCache.map.put(UnrelatedCache.Other.A,"untouched");
         // Warm stale Class enum caches and a native-only switch before DLC registration.
         check(DebuffType.class.getEnumConstants().length==20,"native enum constants cached");
         check(Enum.valueOf(DebuffType.class,"BURNING")==DebuffType.BURNING,"native enum directory cached");
@@ -153,9 +164,13 @@ public final class DebuffRepairIntegration {
         Object oldMobKeys=Reflect.peekStatic(Reflect.field(Mob.class,"IMMORTAL_DEBUFF_LEVEL_KEYS"));
         String rejection=null;
         switch(mode) {
-            case "occupied-switch" -> {OccupiedSwitch.$SwitchMap$com$tearhpi$immortal$effect$DebuffType=new int[22];OccupiedSwitch.$SwitchMap$com$tearhpi$immortal$effect$DebuffType[21]=7;rejection="occupied switch slot";}
-            case "live-enummap" -> {Reflect.clearEnumCaches(DebuffType.class);CollectionsCache.map=new EnumMap<>(DebuffType.class);CollectionsCache.map.put(thunder,"kept");rejection="existing EnumMap/EnumSet";}
-            case "live-enumset" -> {Reflect.clearEnumCaches(DebuffType.class);CollectionsCache.set=EnumSet.of(thunder);rejection="existing EnumMap/EnumSet";}
+            case "occupied-switch" -> {OccupiedSwitch.$SwitchMap$com$tearhpi$immortal$effect$DebuffType=new int[22];OccupiedSwitch.$SwitchMap$com$tearhpi$immortal$effect$DebuffType[21]=7;rejection="ambiguous old ordinal";}
+            case "live-enummap" -> {Reflect.clearEnumCaches(DebuffType.class);CollectionsCache.map=new EnumMap<>(DebuffType.class);CollectionsCache.map.put(thunder,"kept");rejection="ambiguous old ordinal";}
+            case "live-enumset" -> {Reflect.clearEnumCaches(DebuffType.class);CollectionsCache.set=EnumSet.of(thunder);rejection="ambiguous old ordinal";}
+            case "empty-collections" -> {CollectionsCache.map=new EnumMap<>(DebuffType.class);CollectionsCache.set=EnumSet.noneOf(DebuffType.class);}
+            case "native-collections" -> {CollectionsCache.map=new EnumMap<>(DebuffType.class);CollectionsCache.map.put(nativeValues[0],"kept");CollectionsCache.set=EnumSet.of(nativeValues[1]);}
+            case "unmarked-collections" -> {UnmarkedCollections.map=new EnumMap<>(DebuffType.class);UnmarkedCollections.map.put(nativeValues[0],"kept");UnmarkedCollections.set=EnumSet.of(nativeValues[1]);}
+            case "unmarked-ambiguous" -> {Reflect.clearEnumCaches(DebuffType.class);UnmarkedCollections.map=new EnumMap<>(DebuffType.class);UnmarkedCollections.map.put(thunder,"kept");rejection="ambiguous old ordinal";}
             case "duplicate-effect" -> rejection="Undeclared debuff alias";
             case "native-damage" -> {Reflect.setOrdinal(nativeValues[0],1);rejection="native segment changed";}
             case "verify-rollback" -> {net.minecraftforge.registries.ForgeRegistries.failAfterRepair=true;rejection="injected final validation failure";}
@@ -187,10 +202,21 @@ public final class DebuffRepairIntegration {
             check(NativeSwitch.$SwitchMap$com$tearhpi$immortal$effect$DebuffType.length==22&&NativeSwitch.$SwitchMap$com$tearhpi$immortal$effect$DebuffType[0]==4,"native switch grown with branch intact");
             var sealed=DebuffSnapshot.capture();check(sealed.index(parse)!=sealed.index(thunder),"distinct HUD wire positions");sealed.assertCurrent();
             DebuffSafety.validateLocal();check(parse.ordinal()==20,"idempotent entry");
-            Reflect.setOrdinal(parse,21);
-            try{DebuffSafety.validateLocal();throw new AssertionError("Late damage silently repaired");}catch(IllegalStateException expected){check(expected.toString().contains("actualOrdinal=21 expectedOrdinal=20"),"late damage detailed, not repaired");}
+            if(mode.equals("empty-collections")||mode.equals("native-collections")) {
+                check(Reflect.getReferenceField(CollectionsCache.map,"keyUniverse") instanceof Object[] u&&u.length==22,"map universe grown");
+                check(Reflect.getReferenceField(CollectionsCache.set,"universe") instanceof Object[] u&&u.length==22,"set universe grown");
+                if(mode.equals("native-collections")){check(CollectionsCache.map.get(nativeValues[0]).equals("kept"),"map value kept");check(CollectionsCache.set.contains(nativeValues[1]),"set identity kept");}
+                CollectionsCache.map.put(parse,"new");CollectionsCache.set.add(parse);
+                check(CollectionsCache.map.get(parse).equals("new")&&CollectionsCache.set.contains(parse),"grown caches accept repaired extension");
+            }
+            if(mode.equals("unmarked-collections")) {
+                check(UnmarkedCollections.map.get(nativeValues[0]).equals("kept")&&UnmarkedCollections.set.contains(nativeValues[1]),"unmarked collection members retained");
+                UnmarkedCollections.map.put(parse,"new");UnmarkedCollections.set.add(parse);
+                check(UnmarkedCollections.map.get(parse).equals("new")&&UnmarkedCollections.set.contains(parse),"unmarked grown caches accept repaired extension");
+            }
         }
         check(System.getProperty("ordinal.fixture.initialized")==null,"scanner did not run dormant initializer");
+        check(UnrelatedCache.map.get(UnrelatedCache.Other.A).equals("untouched"),"unrelated cache untouched");
         System.out.println("REPAIR INTEGRATION PASS "+mode+": "+checks+" assertions; actual enum, release entry, fixture game lifecycle");
     }
 }

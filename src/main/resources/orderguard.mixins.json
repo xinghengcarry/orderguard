@@ -1,5 +1,6 @@
 {
   "required": true,
+  "plugin": "com.immortaladdon.orderguard.compat.ContentAdapterPlugin",
   "minVersion": "0.8",
   "package": "com.immortaladdon.orderguard.mixin",
   "compatibilityLevel": "JAVA_17",
@@ -7,7 +8,7 @@
     "DcrStateMixin", "TalentContentMixin", "WeaponContentMixin", "ExplorationContentMixin",
     "RadiantContentMixin", "RadiantTalentMixin", "TaijiEventMixin", "ThunderEventMixin",
     "TalentGrantMixin", "TalentCardContentMixin", "EquipmentContentMixin", "FrameworkContentMixin", "FrameworkSkillMixin",
-    "FrameworkCallbackMixin", "FrameworkItemMixin", "LegacyProfessionEventMixin",
+    "FrameworkCallbackMixin", "FrameworkDispatcherMixin", "FrameworkItemMixin", "LegacyProfessionEventMixin",
     "InventorEventsMixin", "DuelistEventsMixin", "RedeemerEventsMixin", "InventorBoxPoolMixin",
     "InventorMenuMixin", "CriticalForgeEventsMixin",
     "CriticalTalentEventsMixin", "PioneerDeathMixin", "MachinaTalentMixin", "MachinaTeamTalentMixin", "PioneerPoolMixin",

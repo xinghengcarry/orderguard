@@ -7,16 +7,23 @@ import org.objectweb.asm.tree.*;
 /** Checks only members actually used by the adapter; implementation bodies may change. */
 public final class HudCapabilities implements Opcodes {
     private HudCapabilities() {}
-    public static void check(Map<String,byte[]> bytes) {
-        var nodes=new ArrayList<ClassNode>();
-        for(String entry:HudBytecodeContract.CLASSES) {
+    public static void check(Map<String,byte[]> bytes) { check(bytes,true); }
+    /** Dedicated servers do not consume renderer/cache/texture classes. */
+    public static List<String> classes(boolean client) {
+        return HudBytecodeContract.CLASSES.stream().filter(entry -> client || !entry.contains("/event/mob_name/")).toList();
+    }
+    public static void check(Map<String,byte[]> bytes, boolean client) {
+        var nodes=new LinkedHashMap<String,ClassNode>();
+        for(String entry:classes(client)) {
             byte[] data=Objects.requireNonNull(bytes.get(entry),"Missing HUD class "+entry);
             var node=new ClassNode();new ClassReader(data).accept(node,ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
             if(!entry.equals(node.name+".class"))throw new IllegalStateException("Wrong HUD class "+entry);
-            nodes.add(node);
+            nodes.put(entry,node);
         }
-        var mob=nodes.get(0);var renderer=nodes.get(1);var cache=nodes.get(2);
-        var api=nodes.get(3);var marks=nodes.get(4);var types=nodes.get(5);
+        var mob=nodes.get(HudBytecodeContract.CLASSES.get(0));
+        var api=nodes.get(HudBytecodeContract.CLASSES.get(3));
+        var marks=nodes.get(HudBytecodeContract.CLASSES.get(4));
+        var types=nodes.get(HudBytecodeContract.CLASSES.get(5));
         field(mob,"IMMORTAL_DEBUFF_HUD","Lnet/minecraft/network/syncher/EntityDataAccessor;",true);
         method(mob,"immortal$syncDebuffHudData","(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V",false);
         for(var node:List.of(mob,api)) {
@@ -25,11 +32,15 @@ public final class HudCapabilities implements Opcodes {
             method(node,"immortal$getSyncedDebuffMask","()I",false);
             method(node,"immortal$getSyncedMarkMask","()I",false);
         }
+        if(client) {
+            var renderer=nodes.get(HudBytecodeContract.CLASSES.get(1));
+            var cache=nodes.get(HudBytecodeContract.CLASSES.get(2));
         field(renderer,"DEBUFFS","[Lcom/tearhpi/immortal/effect/DebuffType;",true);
         field(renderer,"DEBUFF_TEXTURES","[Lnet/minecraft/resources/ResourceLocation;",true);
         for(String name:List.of("active","levels","levelWidth"))field(cache,name,"[I",false);
         field(cache,"levelText","[Ljava/lang/String;",false);field(cache,"activeCount","I",false);
         method(cache,"refreshDebuffs","(Lnet/minecraft/world/entity/Mob;Lcom/tearhpi/immortal/entity/mob/_ImmortalMob;Lnet/minecraft/client/gui/Font;)V",false);
+        }
         method(marks,"count","()I",true);
         method(marks,"effect","(I)Lnet/minecraft/world/effect/MobEffect;",true);
         method(marks,"texture","(I)Lnet/minecraft/resources/ResourceLocation;",true);

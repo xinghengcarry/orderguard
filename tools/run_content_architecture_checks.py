@@ -42,13 +42,13 @@ public final class OrderGuardMod {
  public static final Log LOG=new Log(); public static final class Config { public boolean enabled=true; }
  public static final class Log { public void warn(String s,Object...v){} public void info(String s,Object...v){} }
 }''',
-            "net/minecraft/nbt/Tag.java": "package net.minecraft.nbt; public final class Tag { public static final int TAG_STRING=8; }",
+            "net/minecraft/nbt/Tag.java": "package net.minecraft.nbt; public final class Tag { public static final int TAG_STRING=8, TAG_LIST=9; }",
             "net/minecraft/nbt/ListTag.java": "package net.minecraft.nbt; public final class ListTag extends java.util.ArrayList<String> { public String getString(int i){return get(i);} }",
             "net/minecraft/nbt/CompoundTag.java": '''package net.minecraft.nbt;
 public final class CompoundTag {
  private final java.util.Map<String,ListTag> values=new java.util.HashMap<>();
  public ListTag getList(String key,int type){return values.getOrDefault(key,new ListTag());}
- public void put(String key,ListTag value){values.put(key,value);}
+ public void put(String key,ListTag value){values.put(key,value);} public boolean contains(String key,int type){return values.containsKey(key);}
 }''',
             "net/minecraft/world/level/saveddata/SavedData.java": '''package net.minecraft.world.level.saveddata;
 public abstract class SavedData {
@@ -58,8 +58,8 @@ public abstract class SavedData {
             "net/minecraft/world/level/storage/DimensionDataStorage.java": '''package net.minecraft.world.level.storage;
 public final class DimensionDataStorage {
  public net.minecraft.world.level.saveddata.SavedData data;
- private final java.util.Map<String,net.minecraft.world.level.saveddata.SavedData> cache=new java.util.HashMap<>();
- public void remember(net.minecraft.world.level.saveddata.SavedData value){data=value;cache.put("immortal_dlc_switch",value);}
+ private final java.util.Map<String,net.minecraft.world.level.saveddata.SavedData> worldRecords=new java.util.HashMap<>();
+ public void remember(net.minecraft.world.level.saveddata.SavedData value){data=value;worldRecords.put("renamed_world_switch",value);}
  public <T extends net.minecraft.world.level.saveddata.SavedData> T get(java.util.function.Function<net.minecraft.nbt.CompoundTag,T> reader,String id){throw new AssertionError("must never read uncached world data");}
 }''',
             "net/minecraft/server/MinecraftServer.java": '''package net.minecraft.server;
@@ -70,6 +70,18 @@ public final class MinecraftServer {
  public record World(net.minecraft.world.level.storage.DimensionDataStorage storage){ public net.minecraft.world.level.storage.DimensionDataStorage getDataStorage(){return storage;} }
 }''',
         }
+        stubs.update({
+            "com/immortaladdon/orderguard/compat/ContentAdapterPlugin.java": """package com.immortaladdon.orderguard.compat;
+public final class ContentAdapterPlugin { public static String fault;
+public static java.util.Optional<String> disabledReason(String profession){return java.util.Optional.ofNullable(fault);}
+public static java.util.Map<String,String> unsupportedAdapters(){return fault==null?java.util.Map.of():java.util.Map.of("fixture",fault);}}
+""",
+            "net/minecraft/server/level/ServerPlayer.java": "package net.minecraft.server.level; public final class ServerPlayer {}",
+            "com/tearhpi/immortal/profession/Profession.java": "package com.tearhpi.immortal.profession; public enum Profession { LEIYU, OTHER }",
+            "com/tearhpi/immortal/profession/Talent.java": "package com.tearhpi.immortal.profession; public record Talent(String theme) {}",
+            "com/tearhpi/immortal/profession/ProfessionService.java": "package com.tearhpi.immortal.profession; public final class ProfessionService { public static Profession profession(net.minecraft.server.level.ServerPlayer p){return Profession.LEIYU;} }",
+            "com/immortaldlc/fanren/RawCallback.java": "package com.immortaldlc.fanren; public final class RawCallback { public int events,cleanups; public void onTick(){events++;} public void onRunEnd(){cleanups++;} }",
+        })
         for owner in ("stellaraxis", "taiji", "leiyu", "thunderwalker"):
             base = "com/immortaladdon/" + owner + "/dcr/"
             package = "package com.immortaladdon." + owner + ".dcr; "
@@ -79,11 +91,11 @@ public final class MinecraftServer {
         for relative, text in stubs.items():
             file = generated / relative; file.parent.mkdir(parents=True, exist_ok=True); file.write_text(text, encoding="utf-8"); sources.append(file)
         package = Path("com/immortaladdon/orderguard/content")
-        names = ["DcrBackendResolver", "DcrAccess", "ContentStatePort", "DcrCommandPort", "ContentQueryService", "ContentChangeService", "ContentClientState"]
+        names = ["DcrBackendResolver", "DcrBackendProvider", "DcrPersistenceSnapshot", "DcrAccess", "ContentStatePort", "DcrCommandPort", "ContentQueryService", "ContentChangeService", "ContentClientState", "ContentGate", "ContentCallbacks", "ContentRuntimeCapabilities", "ContentManagementCapabilities"]
         sources.extend(source_root / package / (name + ".java") for name in names)
         for name in ["ContentState", "ContentCategory", "ContentIdentity", "ContentOwners", "ContentCapabilityCatalog"]:
             sources.append(source_root / package / (name + ".java"))
-        sources += [PROJECT / "tools/fixtures/content/LegacyDcrAccess.java", PROJECT / "tools/ContentArchitectureHarness.java"]
+        sources += [PROJECT / "tools/fixtures/content/LegacyDcrAccess.java", PROJECT / "tools/ContentArchitectureHarness.java", PROJECT / "tools/ContentBoundaryHarness.java"]
         for file in sources:
             result["sources"].append({"path": str(file.resolve()), "sha256": hashlib.sha256(file.read_bytes()).hexdigest()})
         argfile = output / "compile.args"
@@ -92,6 +104,8 @@ public final class MinecraftServer {
         with (output / "execution.log").open("w", encoding="utf-8") as stream:
             run([args.java_home / "bin/javac.exe", "@" + str(argfile)], stream)
             text = run([args.java_home / "bin/java.exe", "-cp", classes, "com.immortaladdon.orderguard.content.ContentArchitectureHarness"], stream)
+            boundary = run([args.java_home / "bin/java.exe", "-cp", classes, "com.immortaladdon.orderguard.content.ContentBoundaryHarness"], stream)
+            result["boundaryChecks"] = int(re.search(r"CONTENT BOUNDARY PASS \((\d+) checks", boundary).group(1))
             result["checks"] = int(re.search(r"CONTENT ARCHITECTURE PASS \((\d+) checks", text).group(1))
         result["status"] = "PASS"
     except Exception as failure:

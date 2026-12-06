@@ -5,6 +5,7 @@ import com.immortaladdon.orderguard.table.Baseline;
 import com.immortaladdon.orderguard.util.Reflect;
 import com.tearhpi.immortal.effect.DebuffType;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraftforge.fml.ModList;
@@ -13,18 +14,16 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 
-/** Repairs only the extension segment before the first HUD dictionary is validated.
- * Keeps $VALUES and texture/type pairing in their current order. No world-time repair.
+/** Repairs the extension segment transactionally before publishing a HUD dictionary.
+ * Keeps $VALUES and texture/type pairing in their current order.
  */
 final class DebuffOrdinalRepair {
     private static final String ENUM="com/tearhpi/immortal/effect/DebuffType";
     private static final String SWITCH="$SwitchMap$"+ENUM.replace('/','$');
-    private static boolean completed;
     private DebuffOrdinalRepair() {}
 
     static void prepare() {
         synchronized(DebuffType.class) {
-            if(completed)return;
             DebuffType[] values=DebuffType.values();
             try {
                 var nativeNames=Baseline.of("debuff");
@@ -39,7 +38,7 @@ final class DebuffOrdinalRepair {
                 }
                 var expectedContract=new DebuffContract(semantics);
                 var plan=new OrdinalRepairPlan(rows,nativeNames);
-                if(!plan.needed()){completed=true;return;}
+                if(!plan.needed())return;
                 // Native names must still refer to the original core constants.
                 for(int i=0;i<nativeNames.size();i++)if(Reflect.getStatic(DebuffType.class,nativeNames.get(i))!=values[i])
                     throw new IllegalStateException("Debuff repair: native constant replaced: "+nativeNames.get(i));
@@ -73,7 +72,6 @@ final class DebuffOrdinalRepair {
                     for(var value:values)if(Enum.valueOf(DebuffType.class,value.name())!=value)
                         throw new IllegalStateException("Debuff valueOf verification failed: "+value.name());
                 });
-                completed=true;
                 OrderGuardMod.LOG.warn("[OGHUD-ORDINAL] REPAIRED {}; array order preserved; checked cache writes={}",plan.descriptions(),changes.size());
             } catch(RuntimeException|LinkageError failure) {
                 OrderGuardMod.LOG.error("[OGHUD-ORDINAL] REJECT: {}",describe(values),failure);
@@ -130,6 +128,7 @@ final class DebuffOrdinalRepair {
     private static void scanCaches(OrdinalRepairPlan plan,List<OrdinalRepairPlan.Change> changes) {
         ModList mods=Objects.requireNonNull(ModList.get(),"Forge mod list unavailable for debuff cache audit");
         Set<java.net.URI> seen=new HashSet<>();
+        Map<Object,OrdinalRepairPlan.Change> migrated=new IdentityHashMap<>();
         int archives=0,classes=0,holders=0;
         for(var info:mods.getModFiles()) {
             var file=info.getFile();
@@ -148,16 +147,34 @@ final class DebuffOrdinalRepair {
                     var entries=paths.filter(path->path.toString().endsWith(".class")).iterator();
                     while(entries.hasNext()) {
                         Path path=entries.next();entry=root.relativize(path).toString();
-                        byte[] bytes=Files.readAllBytes(path);classes++;
-                        if(!new String(bytes,java.nio.charset.StandardCharsets.ISO_8859_1).contains(ENUM))continue;
-                        ClassNode node=new ClassNode();new ClassReader(bytes).accept(node,ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
+                        // Metadata and inactive multi-release overlays cannot hold live static caches.
+                        String portable=entry.replace('\\','/');
+                        if(portable.equals("module-info.class")||portable.endsWith("/package-info.class")||portable.startsWith("META-INF/versions/"))continue;
+                        byte[] bytes;
+                        try {bytes=Files.readAllBytes(path);}
+                        catch(java.io.IOException|RuntimeException unreadable) {
+                            inspectUnreadableClass(portable,unreadable,plan,changes,migrated);continue;
+                        }
+                        classes++;
+                        String markers=new String(bytes,java.nio.charset.StandardCharsets.ISO_8859_1);
+                        // Raw collection fields can receive Debuff caches from another factory
+                        // without referencing DebuffType in this holder's constant pool.
+                        if(!markers.contains(SWITCH)&&!markers.contains("java/util/EnumMap")&&!markers.contains("java/util/EnumSet")
+                                &&(!markers.contains(ENUM)||!markers.contains("java/util/")))continue;
+                        // Field discovery does not interpret method instructions. Newer class versions
+                        // use the same constant-pool/field format; ASM's version ceiling is not a cache failure.
+                        byte[] readable=bytes;
+                        if(bytes.length>8&&(((bytes[6]&255)<<8)|(bytes[7]&255))>Opcodes.V17){readable=bytes.clone();readable[6]=0;readable[7]=(byte)Opcodes.V17;}
+                        ClassNode node=new ClassNode();
+                        try {new ClassReader(readable).accept(node,ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);}
+                        catch(RuntimeException malformed) {inspectUnreadableClass(portable,malformed,plan,changes,migrated);continue;}
                         var candidates=node.fields.stream().filter(f->(f.access&Opcodes.ACC_STATIC)!=0
                                 && (f.name.equals(SWITCH)||f.signature!=null&&f.signature.contains(ENUM)
-                                ||f.desc.equals("Ljava/util/EnumMap;")||f.desc.equals("Ljava/util/EnumSet;"))).toList();
+                                ||f.signature==null&&(f.desc.equals("Ljava/util/EnumMap;")||f.desc.equals("Ljava/util/EnumSet;")))).toList();
                         if(candidates.isEmpty())continue;
                         Class<?> holder;
                         try {holder=Class.forName(node.name.replace('/','.'),false,DebuffOrdinalRepair.class.getClassLoader());}
-                        catch(ClassNotFoundException|NoClassDefFoundError unavailable){continue;} // stripped client class cannot own live state on a server
+                        catch(ClassNotFoundException|NoClassDefFoundError|UnsupportedClassVersionError unavailable){continue;} // unavailable holder cannot own live state
                         holders++;
                         for(var candidate:candidates) {
                             Field field=Reflect.field(holder,candidate.name);
@@ -165,19 +182,11 @@ final class DebuffOrdinalRepair {
                             Object live=Reflect.peekStatic(field);if(live==null)continue;
                             if(candidate.name.equals(SWITCH)) {
                                 if(!(live instanceof int[] old))throw new IllegalStateException("Unexpected debuff switch cache: "+field);
-                                int[] saved=old.clone(),next=plan.switchValues(saved,field.toString());
-                                changes.add(new OrdinalRepairPlan.Change() {
-                                    public void check(){if(Reflect.peekStatic(field)!=old||!Arrays.equals(old,saved))throw new IllegalStateException("Debuff switch changed: "+field);}
-                                    public void apply(){check();if(next.length==old.length)System.arraycopy(next,0,old,0,next.length);
-                                        else if(!Reflect.putStatic(holder,field,next))throw new IllegalStateException("Debuff switch write failed: "+field);}
-                                    public void rollback(){Object current=Reflect.peekStatic(field);
-                                        if(current!=old&&current!=next)throw new IllegalStateException("Debuff switch replaced externally: "+field);
-                                        if(!Arrays.equals(old,saved))throw new IllegalStateException("Debuff switch changed externally: "+field);
-                                        if(current==next&&!Reflect.putStatic(holder,field,old))throw new IllegalStateException("Debuff switch rollback failed: "+field);}
-                                });
+                                ClassNode code=new ClassNode();new ClassReader(readable).accept(code,ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
+                                changes.add(DebuffCacheMigration.switchChange(field,old,DebuffCacheMigration.switchValues(plan,old,code,candidate.name,ENUM)));
                             } else if(live instanceof EnumMap<?,?>&&Reflect.getReferenceField(live,"keyType")==DebuffType.class
                                     ||live instanceof EnumSet<?> && Reflect.getReferenceField(live,"elementType")==DebuffType.class) {
-                                throw new IllegalStateException("Debuff repair needs an identity adapter for existing EnumMap/EnumSet: "+field);
+                                DebuffCacheMigration.collect(plan,field,live,changes,migrated);
                             }
                         }
                     }
@@ -187,5 +196,32 @@ final class DebuffOrdinalRepair {
             }
         }
         OrderGuardMod.LOG.info("[OGHUD-ORDINAL] CACHE-AUDIT files={} classes={} holders={}",archives,classes,holders);
+    }
+    /** A resource failure is scoped using the real holder, without initializing it.
+     * Unavailable classes cannot own live caches; unrelated loaded fields need no bytecode.
+     * Related caches still migrate, or report their specific unrecoverable identity slot.
+     */
+    private static void inspectUnreadableClass(String entry,Throwable failure,OrdinalRepairPlan plan,
+            List<OrdinalRepairPlan.Change> changes,Map<Object,OrdinalRepairPlan.Change> migrated) {
+        String binary=entry.substring(0,entry.length()-6).replace('/','.');
+        Class<?> holder;
+        try {holder=Class.forName(binary,false,DebuffOrdinalRepair.class.getClassLoader());}
+        catch(ClassNotFoundException|NoClassDefFoundError|UnsupportedClassVersionError absent){return;}
+        try {
+            for(Field field:holder.getDeclaredFields()) {
+                if(!Modifier.isStatic(field.getModifiers())||field.getType().isPrimitive())continue;
+                Object live=Reflect.peekStatic(field);if(live==null)continue;
+                if(field.getName().equals(SWITCH)) {
+                    if(!(live instanceof int[] old))throw new IllegalStateException("Unexpected debuff switch cache: "+field);
+                    changes.add(DebuffCacheMigration.switchChange(field,old,plan.switchValues(old,field.toString())));
+                } else if(live instanceof EnumMap<?,?>&&Reflect.getReferenceField(live,"keyType")==DebuffType.class
+                        ||live instanceof EnumSet<?> && Reflect.getReferenceField(live,"elementType")==DebuffType.class) {
+                    DebuffCacheMigration.collect(plan,field,live,changes,migrated);
+                }
+            }
+            OrderGuardMod.LOG.warn("[OGHUD-ORDINAL] Resource audit recovered using loaded holder: {} ({})",entry,failure.toString());
+        } catch(RuntimeException|LinkageError related) {
+            related.addSuppressed(failure);throw related;
+        }
     }
 }

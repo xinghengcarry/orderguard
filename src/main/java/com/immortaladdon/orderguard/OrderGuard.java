@@ -117,25 +117,7 @@ public final class OrderGuard {
 
     public static synchronized void normalize(String phase, boolean write) {
         if (write && published.serverActive()) throw new LayoutLockedException();
-        try { Baseline.retryTransientRead(); Baseline.load(); }
-        catch (RuntimeException failure) {
-            if (write) preparationFailed(phase, failure);
-            else {
-                var next = published.next(phase, published.operationId() + 1);
-                next.coreProfile = coreProfile();
-                TableResult result = new TableResult("coreProfile", "audit");
-                result.status = "FAILED"; result.error = TableOperations.describe(failure);
-                result.failureCode = Baseline.failureCode(); result.failureStage = "baseline";
-                next.tables = summaries(Map.of(result.table, result));
-                next.outcome = OperationOutcome.from(published.layoutGeneration(), next.operationId,
-                        Map.of(result.table, result), true, true, result.failureCode);
-                // An unreadable authoritative baseline leaves the current layout unverified.
-                next.status = LayoutState.Status.FAILED;
-                attachIssue(next, issue(result.failureCode, phase, result.table, result.error, List.of(), List.of()));
-                publish(next, OrderGuardMod.config().writeReport, false);
-            }
-            return;
-        }
+        Baseline.retryTransientRead();
         var before = published;
         long operation = before.operationId() + 1;
         OrderGuardConfig config = OrderGuardMod.config();
@@ -152,21 +134,24 @@ public final class OrderGuard {
                 next.issue = null; next.incident = "";
                 if (!run.frozen().isEmpty()) next.layoutGeneration++;
             } else {
-                TableResult failed = run.tables().values().stream().filter(value -> "FAILED".equals(value.status)).findFirst().orElseThrow();
+                TableResult failed = primaryFailure(run.tables(), run.outcome());
+                next.issue = null; next.incident = "";
                 attachIssue(next, issue(run.outcome().code(), phase, failed.table,
                         failed.error == null ? "表无法安全准备" : failed.error, failed.before, failed.after));
             }
         } else if (run.failed() && before.status() != LayoutState.Status.PREPARING) {
             // Audits never replace the frozen baseline. A failed read cannot attest that it is healthy.
             next.status = LayoutState.Status.FAILED;
-            TableResult failed = run.tables().values().stream().filter(value -> "FAILED".equals(value.status)).findFirst().orElseThrow();
+            TableResult failed = primaryFailure(run.tables(), run.outcome());
+            next.issue = null; next.incident = "";
             attachIssue(next, issue(run.outcome().code(), phase, failed.table,
                     failed.error == null ? "只读校验失败" : failed.error, failed.before, failed.after));
         }
         if (write || "commonSetup".equals(phase)) LateInjections.inspect(phase, run.tables());
         publish(next, config.writeReport, false);
         OrderGuardMod.LOG.info("[序衡] {} 阶段{}：{}", phase,
-                write ? run.failed() ? "归一失败" : "归一完成" : "审计完成", next.label);
+                write ? run.failed() ? "归一失败" : run.outcome().status() == OperationOutcome.Status.PARTIAL_SUCCESS
+                        ? "排序同步布局已就绪；独立审计有异常" : "归一完成" : "审计完成", next.label);
         for (TableResult result : run.tables().values()) {
             OrderGuardMod.LOG.info("[序衡]   {}", result.summary());
             for (String note : result.notes) OrderGuardMod.LOG.info("[序衡]     · {}", note);
@@ -174,44 +159,75 @@ public final class OrderGuard {
         }
     }
 
-    /** Watchdog diagnoses actual tables; it never repairs them or replaces a frozen baseline. */
+    private static TableResult primaryFailure(Map<String, TableResult> tables, OperationOutcome outcome) {
+        return tables.values().stream().filter(value -> "FAILED".equals(value.status) && value.failureCode == outcome.code())
+                .max(Comparator.comparingInt(value -> value.failureCode == FailureCode.ROLLBACK_CONFLICT ? 3
+                        : "write".equals(value.failureStage) || "postflight".equals(value.failureStage) ? 2 : 1))
+                .orElseGet(() -> tables.values().stream().filter(value -> "FAILED".equals(value.status)).findFirst().orElseThrow());
+    }
+
+    /** Bounded observations only: never mutate live tables or learn a new baseline. */
     public static synchronized boolean drifted() {
-        var before = published;
-        if (before.frozen().isEmpty()) return false;
-        if (before.drifted()) return true;
+        if (published.frozen().isEmpty()) return false;
+        if (published.degraded()) return true; // normalization/write failures require a new explicit operation
+        int matching = 0;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            LayoutState before = published;
+            LayoutIssue finding = observeFrozen(before);
+            if (finding != null) {
+                matching = 0;
+                if (!before.drifted()) {
+                    var next = before.next("watchdog", before.operationId() + 1);
+                    next.status = LayoutState.Status.DRIFTED;
+                    FailureCode code = FailureCode.valueOf(finding.failureCode());
+                    next.outcome = new OperationOutcome(before.layoutGeneration(), next.operationId,
+                            OperationOutcome.Status.PREFLIGHT_FAILED, code, false, before.tables());
+                    attachIssue(next, finding);
+                    publish(next, OrderGuardMod.config().writeReport, false);
+                    OrderGuardMod.LOG.warn("[序衡] 运行期布局暂不可用：{}；有限复核不会重排活动表", finding.summary());
+                }
+            } else if (!before.drifted()) return false;
+            else if (++matching >= 2) {
+                var next = before.next("watchdogRecovered", before.operationId() + 1);
+                next.status = LayoutState.Status.READY;
+                next.lastRecoveredIssue = before.issue(); next.watchdogRecoveries++;
+                next.issue = null;
+                OperationOutcome verified = OperationOutcome.from(before.layoutGeneration(), next.operationId,
+                        before.resultMap(), false, false, FailureCode.NONE);
+                next.outcome = new OperationOutcome(before.layoutGeneration(), next.operationId,
+                        OperationOutcome.Status.RECOVERED, verified.code(), true, before.tables());
+                publish(next, OrderGuardMod.config().writeReport, false);
+                OrderGuardMod.LOG.info("[序衡] 连续两次复核与冻结布局完全相同，恢复布局发布（未改表，事故记录保留）");
+                return false;
+            }
+        }
+        return published.drifted();
+    }
+
+    private static LayoutIssue observeFrozen(LayoutState state) {
         for (ManagedTable table : Tables.all()) {
-            List<String> frozen = before.frozen().get(table.id());
+            List<String> frozen = state.frozen().get(table.id());
             if (frozen == null) continue;
             List<String> observed;
-            boolean structureChanged = false;
+            boolean structureChanged;
             String error = null;
             try {
                 Snapshot snapshot = table.snapshot(false, new ArrayList<>());
                 observed = snapshot.keys(); structureChanged = !TableOperations.contiguous(table.id(), snapshot);
+                if (new HashSet<>(observed).size() != observed.size()) structureChanged = true;
             } catch (Throwable failure) {
                 observed = List.of(); structureChanged = true; error = TableOperations.describe(failure);
             }
             if (structureChanged || !observed.equals(frozen)) {
-                // A failed operation already owns the retained incident and suppresses
-                // payloads. A watchdog read must not replace that failure or create a
-                // new operation on every tick while inspecting the same failed scene.
-                if (before.degraded()) return true;
                 FailureCode code = error != null ? FailureCode.READ_FAILED : structureChanged ? FailureCode.DRIFT_STRUCTURE
                         : observed.size() > frozen.size() && observed.subList(0, frozen.size()).equals(frozen)
                         ? FailureCode.DRIFT_APPEND : FailureCode.DRIFT_REORDER;
-                var next = before.next("watchdog", before.operationId() + 1);
-                next.status = before.degraded() ? LayoutState.Status.FAILED : LayoutState.Status.DRIFTED;
-                next.outcome = new OperationOutcome(before.layoutGeneration(), next.operationId,
-                        OperationOutcome.Status.PREFLIGHT_FAILED, code, false, before.tables());
-                attachIssue(next, issue(code, before.phase(), table.id(), error == null
+                return issue(code, "watchdog", table.id(), error == null
                         ? "冻结 " + frozen.size() + " 条，当前 " + observed.size() + " 条；布局未被自动重排" : error,
-                        frozen, observed));
-                publish(next, OrderGuardMod.config().writeReport, false);
-                OrderGuardMod.LOG.warn("[序衡] 运行期检测到 {} 顺序被改动（冻结 {} 条 / 当前 {} 条）", table.id(), frozen.size(), observed.size());
-                return true;
+                        frozen, observed);
             }
         }
-        return false;
+        return null;
     }
 
     public static Map<String, Object> health() { return published.health(); }
@@ -280,14 +296,6 @@ public final class OrderGuard {
                     List.of(same ? "集成服共享已验证布局，无需再次写表" : "活动世界不能采用不同的主机布局"), !same);
             next.lastAdopt = outcome; publish(next, config.writeReport, true); return outcome;
         }
-        try { Baseline.load(); }
-        catch (RuntimeException failure) {
-            preparationFailed("hostAdopt", failure);
-            var failed = published.next("hostAdopt", published.operationId());
-            AdoptOutcome outcome = new AdoptOutcome(false, false, payload, failed.label, failed.fingerprint,
-                    List.of(), List.of(), List.of(failure.getMessage() == null ? failure.toString() : failure.getMessage()), true);
-            failed.lastAdopt = outcome; publish(failed, config.writeReport, true); return outcome;
-        }
         HostAlignment.Result run = HostAlignment.run(Tables.all(), config, payload.tables, before.layoutGeneration(), operation);
         next.coreProfile = coreProfile(); next.outcome = run.outcome();
         if (run.preflightFailed()) {
@@ -308,7 +316,8 @@ public final class OrderGuard {
         } else {
             // Retain last known frozen identity only as evidence; FAILED suppresses all payload publication.
             next.status = LayoutState.Status.FAILED;
-            TableResult failed = run.tables().values().stream().filter(value -> "FAILED".equals(value.status)).findFirst().orElse(null);
+            TableResult failed = primaryFailure(run.tables(), run.outcome());
+            next.issue = null; next.incident = "";
             attachIssue(next, issue(run.outcome().code(), "hostAdopt", failed == null ? "" : failed.table,
                     failed == null ? String.join("；", run.notes()) : failed.error,
                     failed == null ? List.of() : failed.before, failed == null ? List.of() : failed.after));

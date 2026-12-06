@@ -69,81 +69,77 @@ public final class LoginForgeHarness {
         Predicate<String> accepts = value -> LoginPolicy.accepts(value,
                 LoginPolicy.required(policy[0], policy[1], policy[2], policy[3]),
                 NetworkRegistry.ABSENT.version(), NetworkRegistry.ACCEPTVANILLA);
-        EventNetworkChannel channel = NetworkRegistry.newEventChannel(CHANNEL, () -> "og1",
-                NetworkRegistry.acceptMissingOr("og1"), accepts);
-        check(validate(true, Map.of(CHANNEL, "og1")).isEmpty(), "current protocol accepted by actual server validation");
+        EventNetworkChannel channel = NetworkRegistry.newEventChannel(CHANNEL, () -> "og2",
+                NetworkRegistry.acceptMissingOr("og2"), accepts);
+        check(validate(true, Map.of(CHANNEL, "og2")).isEmpty(), "current protocol accepted by actual server validation");
         check(validate(true, Map.of()).containsKey(CHANNEL), "required missing channel rejected by actual Forge map validation");
         check(validate(true, Map.of(CHANNEL, "og0")).containsKey(CHANNEL), "old incompatible protocol rejected");
         check(NetworkRegistry.getServerNonVanillaNetworkMods().contains(CHANNEL.toString()), "required vanilla path rejected by actual registry predicate");
         for (int disabled : new int[]{0, 1, 2, 3}) {
             Arrays.fill(policy, true); policy[disabled] = false;
             check(validate(true, Map.of()).isEmpty(), "missing allowed for policy dimension " + disabled);
-            check(validate(true, Map.of(CHANNEL, "og1")).isEmpty(), "current protocol preserved for policy dimension " + disabled);
+            check(validate(true, Map.of(CHANNEL, "og2")).isEmpty(), "current protocol preserved for policy dimension " + disabled);
             check(validate(true, Map.of(CHANNEL, "og0")).containsKey(CHANNEL), "unknown protocol still rejected for policy dimension " + disabled);
             check(!NetworkRegistry.getServerNonVanillaNetworkMods().contains(CHANNEL.toString()), "vanilla allowed for policy dimension " + disabled);
         }
         Arrays.fill(policy, true);
         check(validate(false, Map.of()).isEmpty(), "client-side acceptsMissing remains unchanged");
-        check(validate(false, Map.of(CHANNEL, "og1")).isEmpty(), "client current protocol accepted");
+        check(validate(false, Map.of(CHANNEL, "og2")).isEmpty(), "client current protocol accepted");
         check(validate(false, Map.of(CHANNEL, "og0")).containsKey(CHANNEL), "client unknown protocol rejected");
         boolean duplicate = false;
-        try { NetworkRegistry.newEventChannel(CHANNEL, () -> "og1", accepts, accepts); }
+        try { NetworkRegistry.newEventChannel(CHANNEL, () -> "og2", accepts, accepts); }
         catch (IllegalArgumentException expected) { duplicate = true; }
         check(duplicate, "actual duplicate registration fails");
         Field locked = NetworkRegistry.class.getDeclaredField("lock"); locked.setAccessible(true);
         locked.setBoolean(null, true);
         try {
             boolean failed = false;
-            try { NetworkRegistry.newEventChannel(new ResourceLocation("loginharness", "locked"), () -> "og1", accepts, accepts); }
+            try { NetworkRegistry.newEventChannel(new ResourceLocation("loginharness", "locked"), () -> "og2", accepts, accepts); }
             catch (IllegalArgumentException expected) { failed = true; }
             check(failed, "actual locked registration fails");
         } finally { locked.setBoolean(null, false); }
     }
 
+    public static final class Probe implements IntSupplier {
+        int index;
+        public int getAsInt() { return index; }
+    }
     private static void collectionFaults() throws Exception {
         registry().clear();
-        EventNetworkChannel channel = NetworkRegistry.newEventChannel(CHANNEL, () -> "og1",
-                NetworkRegistry.acceptMissingOr("og1"), NetworkRegistry.acceptMissingOr("og1"));
-        check(gather().isEmpty(), "registered channel with omitted hook collects no payload");
-        check(validate(true, Map.of()).isEmpty(), "existing acceptsMissing permits absent client despite empty collection");
-        Field field = EventNetworkChannel.class.getDeclaredField("instance"); field.setAccessible(true);
-        Object instance = field.get(channel);
-        Method hook = instance.getClass().getMethod("addGatherListener", Consumer.class);
-        hook.invoke(instance, (Consumer<NetworkEvent.GatherLoginPayloadsEvent>) LoginForgeHarness::collect);
+        var channel = NetworkRegistry.newSimpleChannel(CHANNEL, () -> "og2",
+                NetworkRegistry.acceptMissingOr("og2"), NetworkRegistry.acceptMissingOr("og2"));
+        check(gather().isEmpty(), "SimpleChannel without a login generator collects no query");
+        channel.messageBuilder(Probe.class, 0, NetworkDirection.LOGIN_TO_CLIENT)
+                .encoder((message, buffer) -> buffer.writeByte(1)).decoder(buffer -> { buffer.readByte(); return new Probe(); })
+                .loginIndex(Probe::getAsInt, (message,index)->message.index=index)
+                .buildLoginPacketList(local -> List.of(org.apache.commons.lang3.tuple.Pair.of("public-offer", new Probe())))
+                .consumerNetworkThread((message, source)->{source.get().setPacketHandled(true);}).add();
         List<NetworkRegistry.LoginPayload> result = gather();
-        check(result.size() == 1, "actual private-instance hook reaches real gather bus");
-        check(result.get(0).getChannelName().equals(CHANNEL), "collection has exact layout channel");
-        check(!result.get(0).needsResponse(), "collection uses four-argument needsResponse=false");
+        check(result.size() == 1 && result.get(0).getChannelName().equals(CHANNEL), "public SimpleChannel generator reaches real Forge gather");
+        check(result.get(0).needsResponse() && result.get(0).getData().isReadable(), "public login query is nonempty and retains the response barrier");
         check(Arrays.stream(NetworkEvent.GatherLoginPayloadsEvent.class.getDeclaredFields())
                 .noneMatch(value -> Connection.class.isAssignableFrom(value.getType())), "gather has no per-connection identity");
-        check("GATHER_NOT_HOOKED".equals(LoginPolicy.rejection(true, true, true, false, true, false)), "required missing hook is explicit readiness rejection");
-        check("LOGIN_SENDING_DISABLED".equals(LoginPolicy.rejection(true, true, true, true, false, false)), "required send-disabled config is explicit rejection");
-        check("LOGIN_PAYLOAD_NOT_COLLECTED".equals(LoginPolicy.rejection(true, true, true, true, true, false)), "required no collection cannot count as delivered");
-        check(LoginPolicy.rejection(false, false, false, false, false, false) == null, "optional policy keeps allowed path");
+        check("GATHER_NOT_HOOKED".equals(LoginPolicy.rejection(true, true, true, false, true, false)), "required unavailable login capability remains explicit rejection");
+        check("LOGIN_SENDING_DISABLED".equals(LoginPolicy.rejection(true, true, true, true, false, false)), "required send-disabled config remains explicit rejection");
+        check(LoginPolicy.rejection(true, true, true, true, true, false) == null,
+                "diagnostic collection never substitutes for a real per-connection application ACK");
+        check(LoginPolicy.rejection(false, false, false, false, false, false) == null, "optional capability policy keeps allowed path");
+        result.forEach(payload -> payload.getData().release());
         registry().clear();
-        EventNetworkChannel broken = NetworkRegistry.newEventChannel(CHANNEL, () -> "og1",
-                NetworkRegistry.acceptMissingOr("og1"), NetworkRegistry.acceptMissingOr("og1"));
-        Object brokenInstance = field.get(broken);
-        hook.invoke(brokenInstance, (Consumer<NetworkEvent.GatherLoginPayloadsEvent>) LoginForgeHarness::failCollection);
-        try {
-            check(gather().isEmpty(), "collector exception cannot produce a layout entry");
-        } catch (InvocationTargetException failure) {
-            check(failure.getCause() != null, "actual event bus propagates collector failure for diagnostics");
-        }
-    }
-
-    private static void collect(NetworkEvent.GatherLoginPayloadsEvent event) {
-        event.add(null, CHANNEL, "orderguard-layout", false);
-    }
-
-    private static void failCollection(NetworkEvent.GatherLoginPayloadsEvent event) {
-        throw new IllegalStateException("controlled collector failure");
+        var broken = NetworkRegistry.newSimpleChannel(CHANNEL, () -> "og2",
+                NetworkRegistry.acceptMissingOr("og2"), NetworkRegistry.acceptMissingOr("og2"));
+        broken.messageBuilder(Probe.class, 0, NetworkDirection.LOGIN_TO_CLIENT)
+                .encoder((message, buffer)->{}).decoder(buffer->new Probe())
+                .buildLoginPacketList(local->{throw new IllegalStateException("controlled collector failure");})
+                .consumerNetworkThread((message, source)->{source.get().setPacketHandled(true);}).add();
+        try { gather(); throw new AssertionError("collector failure should surface"); }
+        catch (InvocationTargetException failure) { check(failure.getCause() != null, "actual Forge gather propagates generator failure without pretending delivery"); }
     }
 
     private static void connectionObservation() throws Exception {
         registry().clear();
-        EventNetworkChannel channel = NetworkRegistry.newEventChannel(CHANNEL, () -> "og1",
-                NetworkRegistry.acceptMissingOr("og1"), NetworkRegistry.acceptMissingOr("og1"));
+        EventNetworkChannel channel = NetworkRegistry.newEventChannel(CHANNEL, () -> "og2",
+                NetworkRegistry.acceptMissingOr("og2"), NetworkRegistry.acceptMissingOr("og2"));
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel netty = new EmbeddedChannel();
         Field transport = Connection.class.getDeclaredField("f_129468_"); transport.setAccessible(true); transport.set(connection, netty);
@@ -152,7 +148,7 @@ public final class LoginForgeHarness {
         Field connectionData = constants.getDeclaredField("FML_CONNECTION_DATA"); connectionData.setAccessible(true);
         @SuppressWarnings("unchecked") AttributeKey<Object> key = (AttributeKey<Object>) connectionData.get(null);
         Constructor<?> constructor = ConnectionData.class.getDeclaredConstructor(Map.class, Map.class); constructor.setAccessible(true);
-        netty.attr(key).set(constructor.newInstance(Map.of(), Map.of(CHANNEL, "og1")));
+        netty.attr(key).set(constructor.newInstance(Map.of(), Map.of(CHANNEL, "og2")));
         check(channel.isRemotePresent(connection), "actual channel presence after channel map arrives");
         netty.attr(key).set(constructor.newInstance(Map.of(), Map.of()));
         check(!channel.isRemotePresent(connection), "known map without channel means absent");
@@ -275,32 +271,17 @@ public final class LoginForgeHarness {
     }
 
     private static void perConnectionCollection() throws Exception {
-        Field unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); unsafeField.setAccessible(true);
-        sun.misc.Unsafe unsafe = (sun.misc.Unsafe) unsafeField.get(null);
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel netty = new EmbeddedChannel();
         Field transport = Connection.class.getDeclaredField("f_129468_"); transport.setAccessible(true); transport.set(connection, netty);
-        check(LoginPayloadProbe.inspect(connection, CHANNEL).state() == LoginPayloadProbe.State.NOT_READY, "missing handshake is unknown, never reported collected");
-        Class<?> type = Class.forName("net.minecraftforge.network.HandshakeHandler");
-        Object handler = unsafe.allocateInstance(type);
-        Field messages = type.getDeclaredField("messageList"); messages.setAccessible(true);
-        Field keyField = Class.forName("net.minecraftforge.network.NetworkConstants").getDeclaredField("FML_HANDSHAKE_HANDLER"); keyField.setAccessible(true);
-        @SuppressWarnings("unchecked") AttributeKey<Object> key = (AttributeKey<Object>) keyField.get(null);
-        netty.attr(key).set(handler);
-        messages.set(handler, List.of());
-        check(LoginPayloadProbe.inspect(connection, CHANNEL).state() == LoginPayloadProbe.State.MISSING, "actual connection handshake without entry is missing");
-        var bytes = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer()); bytes.writeByte(1);
-        NetworkRegistry.LoginPayload good = new NetworkRegistry.LoginPayload(bytes, CHANNEL, "orderguard-layout", false);
-        messages.set(handler, List.of(good));
-        check(LoginPayloadProbe.inspect(connection, CHANNEL).state() == LoginPayloadProbe.State.COLLECTED, "actual connection message list proves exact nonempty collection");
-        NetworkRegistry.LoginPayload wrongResponse = new NetworkRegistry.LoginPayload(bytes, CHANNEL, "orderguard-layout", true);
-        messages.set(handler, List.of(wrongResponse));
-        check(LoginPayloadProbe.inspect(connection, CHANNEL).state() == LoginPayloadProbe.State.INSPECTION_FAILED, "response-demanding layout rejected by proof");
-        messages.set(handler, List.of(good, good));
-        check(LoginPayloadProbe.inspect(connection, CHANNEL).state() == LoginPayloadProbe.State.MISSING, "duplicate layout not accepted as a valid collection");
-        messages.set(handler, null);
-        check(LoginPayloadProbe.inspect(connection, CHANNEL).state() == LoginPayloadProbe.State.INSPECTION_FAILED, "unknown list cannot authorize required negotiation");
-        bytes.release(); netty.finishAndReleaseAll();
+        check(LoginPayloadProbe.inspect(null, CHANNEL).state() == LoginPayloadProbe.State.NOT_READY,
+                "absent connection remains unobserved");
+        var diagnostic = LoginPayloadProbe.inspect(connection, CHANNEL);
+        check(diagnostic.state() == LoginPayloadProbe.State.NOT_READY && "ACK_CONFIRMATION_REQUIRED".equals(diagnostic.reason()),
+                "probe reports public delivery confirmation required, independent of private handshake fields");
+        for (Field field : LoginPayloadProbe.class.getDeclaredFields())
+            check(!AttributeKey.class.isAssignableFrom(field.getType()), "diagnostic probe owns no private Forge handler key");
+        netty.finishAndReleaseAll();
     }
 
     /** Uses Forge's real AT and event transformer, rather than surrogate network classes. */

@@ -25,6 +25,8 @@ public final class LayoutState {
     private final Map<String, List<String>> frozen;
     private final Map<String, OperationOutcome.TableSummary> tables;
     private final LayoutIssue issue;
+    private final LayoutIssue lastRecoveredIssue;
+    private final long watchdogRecoveries;
     private final OrderGuard.AdoptOutcome lastAdopt;
     private final OperationOutcome outcome;
     private final List<LateInjections.Record> lateInjections;
@@ -39,6 +41,7 @@ public final class LayoutState {
         frozen = Collections.unmodifiableMap(frozenCopy);
         tables = Collections.unmodifiableMap(new LinkedHashMap<>(builder.tables));
         issue = builder.issue; lastAdopt = builder.lastAdopt; outcome = builder.outcome;
+        lastRecoveredIssue = builder.lastRecoveredIssue; watchdogRecoveries = builder.watchdogRecoveries;
         lateInjections = List.copyOf(builder.lateInjections);
     }
 
@@ -64,6 +67,8 @@ public final class LayoutState {
     public Map<String, List<String>> frozen() { return frozen; }
     public Map<String, OperationOutcome.TableSummary> tables() { return tables; }
     public LayoutIssue issue() { return issue; }
+    public LayoutIssue lastRecoveredIssue() { return lastRecoveredIssue; }
+    public long watchdogRecoveries() { return watchdogRecoveries; }
     public OrderGuard.AdoptOutcome lastAdopt() { return lastAdopt; }
     public OperationOutcome outcome() { return outcome; }
     public List<LateInjections.Record> lateInjections() { return lateInjections; }
@@ -90,7 +95,12 @@ public final class LayoutState {
         health.put("operationId", operationId);
         health.put("phase", phase); health.put("serverActive", serverActive);
         health.put("frozenFingerprint", fingerprint); health.put("frozenTables", frozen);
+        health.put("auditFailures", tables.values().stream().filter(table -> "FAILED".equals(table.status()))
+                .map(table -> Map.of("table", table.table(), "failureCode", table.failureCode().name(),
+                        "stage", table.failureStage(), "error", table.error() == null ? "" : table.error())).toList());
         if (issue != null) health.put("issue", issue.details());
+        if (lastRecoveredIssue != null) health.put("lastRecoveredIssue", lastRecoveredIssue.details());
+        health.put("watchdogRecoveries", watchdogRecoveries);
         if (!incident.isBlank()) health.put("lastIncident", incident);
         if (outcome != null) health.put("operation", outcome);
         return Collections.unmodifiableMap(health);
@@ -106,6 +116,8 @@ public final class LayoutState {
         Map<String, List<String>> frozen = Map.of();
         Map<String, OperationOutcome.TableSummary> tables = Map.of();
         LayoutIssue issue;
+        LayoutIssue lastRecoveredIssue;
+        long watchdogRecoveries;
         OrderGuard.AdoptOutcome lastAdopt;
         OperationOutcome outcome;
         List<LateInjections.Record> lateInjections = List.of();
@@ -116,6 +128,7 @@ public final class LayoutState {
             label = source.label; incident = source.incident; status = source.status;
             serverActive = source.serverActive; coreProfile = source.coreProfile; frozen = source.frozen;
             tables = source.tables; issue = source.issue; lastAdopt = source.lastAdopt;
+            lastRecoveredIssue = source.lastRecoveredIssue; watchdogRecoveries = source.watchdogRecoveries;
             outcome = source.outcome; lateInjections = source.lateInjections;
         }
         LayoutState build() { return new LayoutState(this); }

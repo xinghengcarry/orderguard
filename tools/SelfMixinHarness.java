@@ -84,11 +84,17 @@ public final class SelfMixinHarness {
             for (int i = 0; i < method.instructions.size(); i++) if (method.instructions.get(i) instanceof MethodInsnNode call) {
                 if (call.owner.equals("java/util/stream/Stream") && call.name.equals("toList")) pool = i;
                 if (call.name.contains("orderguard$filter") || call.name.contains("orderguard$equipment")) filter = i;
-                if (call.name.contains("orderguard$empty")) empty = i;
+                if (call.owner.equals("com/immortaladdon/orderguard/content/ContentPools") && call.name.equals("removedAll")) empty = i;
                 if (call.name.contains("dcr$filterDisabledDlcWeapons")) dcr++;
                 if (call.owner.equals("com/tearhpi/immortal/seed/RunSeeds") && call.name.equals("pick")) pick = i;
             }
             check(pool >= 0 && filter > pool && empty > filter && pick > empty, "core pool and RNG flow: " + methodName);
+            check(returnBetween(method, empty, pick, Opcodes.ARETURN), "management-empty pool exits before RNG: " + methodName);
+            boolean emptyStack = false;
+            for (int i = empty + 1; i < pick; i++) if (method.instructions.get(i) instanceof FieldInsnNode field
+                    && field.getOpcode() == Opcodes.GETSTATIC && field.owner.equals("net/minecraft/world/item/ItemStack")
+                    && field.desc.equals("Lnet/minecraft/world/item/ItemStack;")) emptyStack = true;
+            check(emptyStack, "management-empty pool returns ItemStack.EMPTY: " + methodName);
             if (methodName.equals("randomWeapon")) check(dcr == dcrCarriers, "all installed DCR weapon filters preserved");
         }
         ClassNode exploration = transformed.get("com.tearhpi.immortal.unknownarea.exploration.ExplorationEffects");
@@ -121,7 +127,7 @@ public final class SelfMixinHarness {
         }
         ClassNode talents = checkedTarget(transformed, "com.immortaldlc.machina.MachinaTalents");
         if(talents!=null) {
-        for (String[] query : List.of(new String[]{"hasCurrentDriver","orderguard$team","teamSpecial"}, new String[]{"currentDriverLevel","orderguard$level","level"})) {
+        for (String[] query : List.of(new String[]{"hasCurrentDriver","orderguard$team","special"}, new String[]{"currentDriverLevel","orderguard$level","level"})) {
             MethodNode target = method(talents,query[0]);
             int guard=callIndex(target,query[1]), original=callIndex(target,query[2]);
             check(guard >= 0 && original > guard, "team gate precedes actual query: " + query[0]);
@@ -179,7 +185,7 @@ public final class SelfMixinHarness {
         Field field = cls.getDeclaredField(name); field.setAccessible(true); field.set(instance, value);
     }
     private static void check(boolean ok, String label) { checks++; if (!ok) throw new AssertionError(label); }
-    public static final class OfflineService extends MixinServiceAbstract implements IClassProvider, IClassBytecodeProvider, ITransformerProvider {
+    public static class OfflineService extends MixinServiceAbstract implements IClassProvider, IClassBytecodeProvider, ITransformerProvider {
         public String getName() { return "OrderguardOfflineAudit"; }
         public boolean isValid() { return true; }
         public MixinEnvironment.Phase getInitialPhase() { return MixinEnvironment.Phase.DEFAULT; }

@@ -20,8 +20,8 @@ public final class ConfigHarness {
         try(var files=Files.list(directory)) { check(files.noneMatch(path->path.toString().endsWith(".tmp")),"atomic save leaves no temporary file"); }
         for(String invalid:List.of("{", "{\"dlcOrder\":[\"A\",\"A\"]}","{\"dlcOrder\":[1]}","{\"dlcOrder\":[\"\"]}")) {
             Files.writeString(file,invalid);
-            try { OrderGuardConfig.read(file); throw new AssertionError("invalid config accepted"); }
-            catch(IllegalStateException expected) { check(Files.readString(file).equals(invalid),"invalid config preserved"); }
+            OrderGuardConfig recovered = OrderGuardConfig.read(file);
+            check(Files.readString(file).equals(invalid) && recovered.reorder,"malformed optional input preserves source and sorting");
         }
         config.saveChecked(file);
         check(OrderGuardConfig.read(file).dlcOrder.equals(config.dlcOrder),"valid config restored");
@@ -37,14 +37,14 @@ public final class ConfigHarness {
         }
         for (String mode : List.of("null", "true", "123", "{}", "[]")) {
             Files.writeString(file, "{\"tables\":{\"talent\":" + mode + "}}");
-            check(OrderGuardConfig.read(file).modeOf("talent").equals("audit"), "non-string mode fails safe: " + mode);
+            check(OrderGuardConfig.read(file).modeOf("talent").equals("off"), "non-string mode retains previously explicit off: " + mode);
         }
         Files.writeString(file, "{\"tables\":false}");
-        check(OrderGuardConfig.read(file).modeOf("profession").equals("audit"), "malformed tables object fails safe");
+        check(OrderGuardConfig.read(file).modeOf("profession").equals("canonical"), "malformed tables object retains profession canonical");
         for (String value : List.of("4294967297", "2147483648", "-1", "1.5", "1e99999", "\"12\"", "true", "null", "{}")) {
             Files.writeString(file, "{\"watchdogTicks\":" + value + ",\"reorder\":false,\"tables\":{\"talent\":\"audit\"}}");
             loaded = OrderGuardConfig.read(file);
-            check(loaded.watchdogTicks == 600 && !loaded.reorder && loaded.modeOf("talent").equals("audit"), "invalid interval preserves safe config: " + value);
+            check(loaded.watchdogTicks == 123 && !loaded.reorder && loaded.modeOf("talent").equals("audit"), "invalid interval preserves safe config: " + value);
         }
         for (int value : List.of(0, 1, 600, Integer.MAX_VALUE)) {
             Files.writeString(file, "{\"watchdogTicks\":" + value + "}");

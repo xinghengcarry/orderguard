@@ -42,7 +42,7 @@ import org.slf4j.Logger;
  * mod 构造          读配置、登记事件监听（不碰任何表）
  *   ↓
  * commonSetup       只读观察：其他 DLC 仍可能在自己的 commonSetup 工作中注册
- *   ↓               注册布局校验通道（固定协议 og1，登录时下发布局）
+ *   ↓               注册布局校验通道（固定协议 og2，登录时下发布局）
  * loadComplete      归一 Pass B：捕获在 commonSetup 里迟到注入的内容，幂等
  *   ↓
  * serverAboutToStart 归一 Pass C + 写报告：进世界前最后一道闸
@@ -62,7 +62,7 @@ public final class OrderGuardMod {
      * <p>0.1.0 曾把布局指纹当协议版本用（不一致直接连不上），但那样客机就没有机会
      * 按主机排序了 —— 握手先于登录载荷。现在改成固定值，是否一致交给登录载荷处理。</p>
      */
-    public static final String PROTOCOL = "og1";
+    public static final String PROTOCOL = "og2";
     public static final Logger LOG = LogUtils.getLogger();
 
     private static volatile OrderGuardConfig config = OrderGuardConfig.defaults();
@@ -128,6 +128,8 @@ public final class OrderGuardMod {
 
     private void serverStarted(ServerStartedEvent event) {
         com.immortaladdon.orderguard.content.DcrAccess.serverStarted(event.getServer());
+        String rejection = contentRejection(null);
+        if (rejection != null) LOG.error("[序衡] 本世界内容开关待恢复：{}", rejection);
     }
 
     /** 离开远程连接后读取菜单保存的新偏好；仍在运行的集成服务器不走此入口。 */
@@ -174,10 +176,11 @@ public final class OrderGuardMod {
     }
 
     private void playerNegotiating(PlayerNegotiationEvent event) {
-        com.immortaladdon.orderguard.debuff.DebuffNetwork.negotiate(event);
-        if (!config.enabled || !config.reorder) return;
-        String rejection=OrderGuard.loginRejection();
-        if (rejection == null) rejection = LayoutSync.loginRejection(event.getConnection());
+        String rejection = contentRejection(null);
+        if (rejection == null && config.enabled && config.reorder) {
+            rejection = OrderGuard.loginRejection();
+            if (rejection == null) rejection = LayoutSync.loginRejection(event.getConnection());
+        }
         if (rejection != null) {
             LOG.error("[序衡] 登录协商已拒绝：{}", rejection);
             var connection = event.getConnection();
@@ -189,7 +192,10 @@ public final class OrderGuardMod {
             } else {
                 connection.disconnect(reason);
             }
+            return;
         }
+        com.immortaladdon.orderguard.debuff.DebuffNetwork.negotiate(event);
+        if (event.getConnection().isConnected() && config.enabled && config.reorder) LayoutSync.negotiate(event);
     }
 
     private void playerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
@@ -199,15 +205,15 @@ public final class OrderGuardMod {
                     () -> com.immortaladdon.orderguard.client.ClientHint::onJoin);
             return;
         }
-        if (!config.enabled || !config.reorder || player.getServer() == null) {
-            return;
-        }
-        String rejection=OrderGuard.loginRejection();
+        if (player.getServer() == null) return;
+        String rejection = contentRejection(player.getServer());
+        if (rejection == null && config.enabled && config.reorder) rejection = OrderGuard.loginRejection();
         if (rejection != null) {
             LOG.error("[序衡] 拒绝玩家 {} 进入：{}", player.getGameProfile().getName(), rejection);
             player.connection.disconnect(Component.literal(rejection));
             return;
         }
+        if (!config.enabled || !config.reorder) return;
         if (!player.getServer().isDedicatedServer()) {
             return;
         }
@@ -223,6 +229,24 @@ public final class OrderGuardMod {
         } else {
             LOG.warn("[序衡] 玩家 {} 未安装序衡，枚举顺序可能与服务端不一致", player.getGameProfile().getName());
             player.sendSystemMessage(Component.literal(PREFIX + "你未安装「序衡」，" + detail));
+        }
+    }
+
+    /** Validate persisted disables independently of enum sorting; a later successful read recovers. */
+    private static String contentRejection(net.minecraft.server.MinecraftServer server) {
+        if (!config.enabled) return null;
+        try {
+            var state = server == null
+                    ? com.immortaladdon.orderguard.content.DcrAccess.state()
+                    : com.immortaladdon.orderguard.content.DcrAccess.queries(server).read().state();
+            var violations = com.immortaladdon.orderguard.content.ContentManagementCapabilities.validateDisabled(state);
+            if (violations.isEmpty()) return null;
+            var issue = violations.entrySet().stream().sorted(java.util.Map.Entry.comparingByKey()).findFirst().orElseThrow();
+            return "序衡暂不能保证本世界已禁用的内容保持关闭（" + issue.getKey() + "）：" + issue.getValue()
+                    + "。请检查内容适配或恢复开关读取后重新连接。";
+        } catch (RuntimeException | LinkageError failure) {
+            LOG.warn("[序衡] 本次连接的内容开关读取失败", failure);
+            return "序衡暂不能确认本世界的内容开关，请恢复读取后重新连接（" + failure.getClass().getSimpleName() + "）。";
         }
     }
 

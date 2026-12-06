@@ -7,22 +7,71 @@ import java.util.function.Supplier;
 /** 框架回调按所属职业分别门禁；不改 PackState，也不移除已注册的回调。 */
 public final class ContentCallbacks {
     private static final Map<Object, Object> WRAPPERS = new IdentityHashMap<>();
+    /** Internal dispatcher signal; verified framework catch boundaries consume it without error logging. */
+    public static final class SkippedDispatch extends RuntimeException {
+        private SkippedDispatch() { super(null, null, false, false); }
+    }
+    private static final SkippedDispatch SKIPPED = new SkippedDispatch();
     private ContentCallbacks() { }
     public static Object wrap(Object listener) {
+        return wrapCached(listener, false);
+    }
+    /** A failed runtime Proxy shape must reach the verified per-listener dispatcher guard,
+     * so disabling it never raises an accessor exception on every tick. */
+    public static Object wrapForDispatch(Object listener) {
+        return wrapCached(listener, true);
+    }
+    private static Object wrapCached(Object listener, boolean guardedDispatch) {
         if (listener == null || ContentOwners.callbackOwner(listener.getClass().getName()) == null) return listener;
         synchronized (WRAPPERS) {
-            return WRAPPERS.computeIfAbsent(listener, value -> wrap(value, value.getClass().getName(), DcrAccess::state));
+            Object existing = WRAPPERS.get(listener);
+            if (existing != null) return existing;
+            Object wrapped = wrap(listener, listener.getClass().getName(), DcrAccess::state, guardedDispatch);
+            // Only a proxy reads the current authority on every invocation. An unwrappable listener
+            // must be rechecked on every accessor call, including after a different world is loaded.
+            if (wrapped != listener) WRAPPERS.put(listener, wrapped);
+            return wrapped;
         }
+    }
+    /** Concrete-return accessors preserve their return identity; the verified dispatcher guards invocation. */
+    public static Object guard(Object listener) {
+        if (listener == null) return null;
+        String sourceClass = listener.getClass().getName();
+        String owner = ContentOwners.callbackOwner(sourceClass);
+        if (owner == null) return listener;
+        ContentRuntimeCapabilities.unsupported(owner, "DLC 回调返回类型无法安全包装：" + sourceClass);
+        return listener;
+    }
+    /** Only selected for a private holder whose complete registry dispatch/registration contract
+     * was verified before class loading. Its concrete identity is required by the accessor type. */
+    public static Object guardVerified(Object listener) { return listener; }
+    /** Only installed where the framework has a verified per-listener catch and neutral continuation. */
+    public static void dispatchGuard(Object listener, String eventName) {
+        if (listener == null || "onRunEnd".equals(eventName)) return;
+        String sourceClass = listener.getClass().getName();
+        String owner = ContentOwners.callbackOwner(sourceClass);
+        if (owner == null) return;
+        ContentState state = DcrAccess.state();
+        if (state.disabled(owner, ContentCategory.EVENT)
+                || ContentOwners.talentCallback(sourceClass) && state.disabled(owner, ContentCategory.TALENT))
+            throw SKIPPED;
     }
     /** 状态在执行时读取，已创建的包装无需重新注册即可关闭、恢复。 */
     public static Object wrap(Object listener, String sourceClass, Supplier<ContentState> states) {
+        return wrap(listener, sourceClass, states, false);
+    }
+    private static Object wrap(Object listener, String sourceClass, Supplier<ContentState> states, boolean guardedDispatch) {
         String owner = ContentOwners.callbackOwner(sourceClass);
         if (listener == null || owner == null) return listener;
         Set<Class<?>> interfaces = new LinkedHashSet<>();
         for (Class<?> type = listener.getClass(); type != null; type = type.getSuperclass()) interfaces.addAll(List.of(type.getInterfaces()));
-        if (interfaces.isEmpty()) throw new IllegalArgumentException("DLC 回调没有接口：" + sourceClass);
+        if (interfaces.isEmpty()) {
+            ContentRuntimeCapabilities.unsupported(owner, "DLC 回调没有可包装接口：" + sourceClass);
+            if (!guardedDispatch) rejectDisabled(owner, sourceClass, states);
+            return listener;
+        }
         boolean talent = ContentOwners.talentCallback(sourceClass);
-        return Proxy.newProxyInstance(listener.getClass().getClassLoader(), interfaces.toArray(Class<?>[]::new), (proxy, method, args) -> {
+        try { return Proxy.newProxyInstance(listener.getClass().getClassLoader(), interfaces.toArray(Class<?>[]::new), (proxy, method, args) -> {
             if (method.getDeclaringClass() == Object.class) return switch (method.getName()) {
                 case "equals" -> proxy == args[0];
                 case "hashCode" -> System.identityHashCode(proxy);
@@ -36,7 +85,16 @@ public final class ContentCallbacks {
             if (disabled) return inactive(method, args);
             try { return method.invoke(listener, args); }
             catch (InvocationTargetException failure) { throw failure.getCause(); }
-        });
+        }); } catch (RuntimeException | LinkageError unsupported) {
+            ContentRuntimeCapabilities.unsupported(owner, "DLC 回调接口无法包装：" + sourceClass);
+            if (!guardedDispatch) rejectDisabled(owner, sourceClass, states);
+            return listener;
+        }
+    }
+    private static void rejectDisabled(String owner, String sourceClass, Supplier<ContentState> states) {
+        ContentState state = states.get();
+        if (state.disabled(owner, ContentCategory.EVENT) || ContentOwners.talentCallback(sourceClass) && state.disabled(owner, ContentCategory.TALENT))
+            throw new IllegalStateException("无法执行已关闭 DLC 的未适配回调：" + owner + " / " + sourceClass);
     }
     private static Object inactive(Method method, Object[] args) {
         Class<?> type = method.getReturnType();

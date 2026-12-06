@@ -33,8 +33,12 @@ public final class ContentNet {
         try {
             if (!present(player.connection.connection)) return;
             boolean configured = OrderGuardMod.config().enabled;
-            channel.send(PacketDistributor.PLAYER.with(() -> player), new State(view.available() ? view.body() : "",
-                    configured && permitted(player), configured && view.available(), message));
+            String note = message;
+            if (note.isEmpty() && !view.available()) note = "DCR 尚未恢复，显示本世界最后确认状态，暂不可修改：" + view.backendStatus();
+            if (note.isEmpty()) note = ContentManagementCapabilities.statusMessage();
+            if (note.length() > 512) note = note.substring(0, 512);
+            channel.send(PacketDistributor.PLAYER.with(() -> player), new State(view.body(),
+                    configured && permitted(player), configured && view.available(), note));
         } catch (RuntimeException sendFailure) {
             // A disconnect/send failure must not stop delivery to other online recipients or retry a committed command.
             OrderGuardMod.LOG.warn("[序衡] 内容开关状态发送失败", sendFailure);
@@ -70,7 +74,7 @@ public final class ContentNet {
                         for (ServerPlayer receiver : player.getServer().getPlayerList().getPlayers())
                             reply(receiver, outcome.view(), receiver == player ? outcome.message() : "");
                     } else reply(player, outcome.view(), outcome.message());
-                });
+                }, ContentManagementCapabilities::disabledReason);
                 service.change(new ContentChangeService.Actor(OrderGuardMod.config().enabled, permitted(player), loaded),
                         new ContentChangeService.Request(packet.profession, packet.kind, packet.enabled));
             } catch (RuntimeException preparationFailure) {

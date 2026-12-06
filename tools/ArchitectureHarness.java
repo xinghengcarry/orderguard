@@ -15,8 +15,9 @@ public final class ArchitectureHarness {
         List<ManagedTable> tables = List.of(first, second);
         var result = Normalization.run(tables, config, true);
         check(!result.failed() && first.keys().equals(List.of("CORE", "a", "z")), "local service works with explicit dependencies");
-        check(first.reads <= 5 && second.reads <= 5 && first.cacheReads <= 4 && second.cacheReads <= 4,
-                "guarded rollback receipt adds at most one capture per written table");
+        check(first.reads <= 6 && second.reads <= 6 && first.cacheReads <= 4 && second.cacheReads <= 4,
+                "guarded rollback receipt plus one cache-free final attestation remain bounded: reads="
+                        + first.reads + "/" + second.reads + ", caches=" + first.cacheReads + "/" + second.cacheReads);
         check(new ArrayList<>(result.frozen().keySet()).equals(List.of("first", "second")), "fingerprint table order remains insertion order");
         var frozen = result.frozen();
         rejects(() -> frozen.clear(), "batch layout map immutable");

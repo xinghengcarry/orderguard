@@ -9,19 +9,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 迟到注入检测：同一进程内，后一次归一比前一次<b>多出元素</b>，就说明有 DLC 在
- * {@code commonSetup} 之后才往核心枚举里塞常量。
- *
- * <h2>为什么这值得单独报一条 ERROR</h2>
- * Forge 的物品/方块/实体注册表在 {@code FMLLoadCompleteEvent} 之前就已经冻结，
- * 一个 DLC 若在 commonSetup 之后才注入，几乎必然意味着它<b>构造期某一步抛异常或提前 return，
- * 注册没走完</b>（典型写法：把 {@code DeferredRegister.register} 放在会抛异常的自检之后）。
- * 这类「半加载」在本机完全看不出来 —— 职业能选、天赋能抽，只是少了物品 ——
- * 一联机就是 {@code Failed to synchronize registry data} 被踢。
- *
- * <p>更误导的是 FML 的版本表：DLC 借用本体的命名空间（例如把天赋展示物品注册成
- * {@code immortal:talent_xxx}）时，它会把这笔账算到本体头上，界面显示成
- * 「Immortal 1.0.0 vs 1.0.0」—— 版本相同，看着像误报。</p>
+ * 比较同一进程内两次观察到的表内容，保留新增元素的阶段和校验结果。
+ * 加载完成前已通过校验的新增属于正常收录；时点本身不能证明物品注册、构造器或联机有故障。
  *
  * <h2>边界</h2>
  * 只做诊断：不参与排序、不改表、不影响指纹，也不阻断进服。
@@ -39,18 +28,13 @@ public final class LateInjections {
         public final int before;
         public final int after;
         public final List<String> added;
-        /**
-         * 是否属于「必须报 ERROR」的表。
-         *
-         * <p>只有 {@code profession} 算：职业是封闭枚举，DLC 的标准做法就是在构造期追加，
-         * 晚到基本等于构造期提前 return。而 {@code talent} / {@code tags} 在 DLC 里普遍是
-         * 懒注入（`Talent.all()` 触发），本机实测一次性补 50 条天赋、6 个词条，属正常行为 ——
-         * 拿它报 ERROR 只会变成狼来了。</p>
-         */
+        /** 兼容报告字段：本次观察需要复核，不表示已确认注册或联机故障。 */
         public final boolean strict;
+        /** 本次表校验是否成功；失败结果不得宣称新增内容已安全收录。 */
+        public final boolean collected;
 
         Record(String table, String pass, String previousPass, int before, int after,
-               List<String> added, boolean strict) {
+               List<String> added, boolean strict, boolean collected) {
             this.table = table;
             this.pass = pass;
             this.previousPass = previousPass;
@@ -58,11 +42,13 @@ public final class LateInjections {
             this.after = after;
             this.added = List.copyOf(added);
             this.strict = strict;
+            this.collected = collected;
         }
 
         public String message() {
             return table + " 在 " + previousPass + " 之后新增 " + added.size()
-                    + " 条（" + before + " → " + after + "）：" + preview(added);
+                    + " 条（" + before + " → " + after + "）：" + preview(added)
+                    + (collected ? "；本次表校验通过，新增内容已收录" : "；本次表校验未通过，请查看该表诊断");
         }
     }
 
@@ -71,12 +57,6 @@ public final class LateInjections {
     private static final Map<String, String> LAST_PASS = new LinkedHashMap<>();
     /** 进程内累计：报告每次 pass 都会覆盖写，落盘时要能保留最早那次证据。 */
     private static final List<Record> ACCUMULATED = new ArrayList<>();
-    /**
-     * 晚到即异常的薄。只放职业：它是封闭枚举、构造期注入是标准做法。
-     * 天赋/词条是懒注入常态，晚到只记录不告警。
-     */
-    private static final Set<String> STRICT = Set.of("profession");
-
     private LateInjections() {
     }
 
@@ -116,9 +96,11 @@ public final class LateInjections {
                     }
                 }
                 if (!added.isEmpty()) {
+                    boolean collected = result.ok() && result.contentIntact && result.duplicates.isEmpty();
+                    boolean review = !collected || !("commonSetup".equals(pass) || "loadComplete".equals(pass));
                     found.add(new Record(result.table, pass,
                             LAST_PASS.getOrDefault(result.table, "上一阶段"),
-                            previous.size(), current.size(), added, STRICT.contains(result.table)));
+                            previous.size(), current.size(), added, review, collected));
                 } else if (current.size() < previous.size()) {
                     shrunk.add(result.table + " -" + (previous.size() - current.size()));
                 }
@@ -133,22 +115,15 @@ public final class LateInjections {
     }
 
     private static void report(List<Record> found, List<String> shrunk) {
-        boolean strict = false;
         for (Record record : found) {
             if (record.strict) {
-                strict = true;
-                OrderGuardMod.LOG.error("[序衡] 迟到注入：{}", record.message());
+                OrderGuardMod.LOG.warn("[序衡] 表内容新增观察（{}）：{}", record.pass, record.message());
             } else {
-                OrderGuardMod.LOG.info("[序衡] 懒注入记录：{}（该表在 DLC 里普遍懒注入，仅记录）", record.message());
+                OrderGuardMod.LOG.info("[序衡] 加载阶段新增内容（{}）：{}", record.pass, record.message());
             }
         }
-        if (strict) {
-            OrderGuardMod.LOG.error("[序衡]   职业枚举的标准注入点是 mod 构造期，晚到通常意味着该 DLC 构造期提前 return，"
-                    + "物品/方块注册多半也一起漏了，联机会被「注册表不一致」踢出。"
-                    + "纯枚举扩展、无自带物品的 DLC 可忽略本条（详见 {}）", OrderReport.reportPath());
-        }
         if (!shrunk.isEmpty()) {
-            OrderGuardMod.LOG.warn("[序衡] 元素减少：{}（内容开关或对端 DLC 缺失，非迟到注入）",
+            OrderGuardMod.LOG.warn("[序衡] 表内容减少观察：{}（原因需结合该表诊断核对）",
                     String.join("，", shrunk));
         }
     }

@@ -21,6 +21,7 @@ import net.minecraft.network.FriendlyByteBuf;
 public final class LayoutPayload {
     /** 协议版本：格式变了就 +1，客机会拒收旧格式。 */
     public static final int PROTOCOL = 1;
+    public static final int MAX_BYTES = 1_048_576;
     private static final int MAX_TABLES = 8;
     private static final int MAX_ENTRIES = 8192;
 
@@ -81,6 +82,7 @@ public final class LayoutPayload {
     }
 
     public static LayoutPayload decode(FriendlyByteBuf buf) {
+        if (buf.readableBytes() > MAX_BYTES) throw new IllegalArgumentException("布局字节预算超限");
         int protocol = buf.readVarInt();
         if (protocol != PROTOCOL) {
             throw new IllegalStateException("序衡布局载荷协议不匹配：" + protocol + " != " + PROTOCOL);
@@ -119,6 +121,7 @@ public final class LayoutPayload {
             encode(buf);
             byte[] out = new byte[buf.readableBytes()];
             buf.readBytes(out);
+            if (out.length > MAX_BYTES) throw new IllegalArgumentException("布局字节预算超限");
             return out;
         } finally {
             buf.release();
@@ -148,7 +151,11 @@ public final class LayoutPayload {
 
     /** Cache/dedup identity covers the entire encoded layout, including audit-only tables. */
     public String contractDigest() {
-        return com.immortaladdon.orderguard.core.CoreProfiles.sha256(toBytes());
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(toBytes()));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("JVM has no SHA-256", impossible);
+        }
     }
 
     /** 从「冻结布局 + 指纹 + 标签」构造。 */

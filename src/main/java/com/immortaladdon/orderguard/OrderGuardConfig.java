@@ -21,8 +21,8 @@ import net.minecraftforge.fml.loading.FMLPaths;
 /**
  * {@code config/orderguard.json} 的读写。
  *
- * <p>配置在 mod 构造期读取，早于任何表归一；读失败回退为禁止重排的默认配置并把坏文件改名保留，
- * 绝不让一个手滑的逗号导致游戏起不来。</p>
+ * <p>配置在 mod 构造期读取，早于任何表归一。字段错误就地恢复，文件错误优先采用同路径的
+ * 上次有效配置；备份和写盘失败不改变已解析的排序行为。用户明确的 false/off 始终保留。</p>
  */
 public final class OrderGuardConfig {
     public static final String FILE_NAME = "orderguard.json";
@@ -37,6 +37,8 @@ public final class OrderGuardConfig {
     private boolean readOnly;
     private String readOnlyReason;
     private final List<String> diagnostics = new ArrayList<>();
+    /** Bounded and keyed by absolute source path: never borrow preferences from another instance. */
+    private static final Map<Path, OrderGuardConfig> LAST_GOOD = new LinkedHashMap<>();
 
     public List<String> diagnostics() { return List.copyOf(diagnostics); }
     public boolean readOnly() { return readOnly; }
@@ -51,7 +53,7 @@ public final class OrderGuardConfig {
     public List<String> debuffGroupOrder = List.of();
     /** 基线段（核心自带常量）顺序是否钉死。 */
     public boolean lockCoreSegment = true;
-    /** 专用服务端是否要求客户端也装本模组（否则登录时踢出）。 */
+    /** 专用服务端布局通道是否要求客户端安装；HUD 的 oghud2 确认独立启用。 */
     public boolean requireClientOnDedicatedServer = true;
     /** 是否写 logs/orderguard-report.json。 */
     public boolean writeReport = true;
@@ -114,16 +116,20 @@ public final class OrderGuardConfig {
 
     /** Lifecycle migration and all cooperative saves share this process-local lock. */
     public static synchronized OrderGuardConfig load(Path file) {
+        OrderGuardConfig previous = knownGood(file);
         try {
             if (Files.notExists(file)) {
-                OrderGuardConfig created = defaults();
-                created.saveChecked(file);
-                OrderGuardMod.LOG.info("[序衡] 已生成默认配置：{}", file);
+                OrderGuardConfig created = previous == null ? defaults() : previous.copy();
+                try { created.saveChecked(file); }
+                catch (IOException | RuntimeException failure) {
+                    created.diagnostics.add("默认配置尚未保存，内存配置继续生效：" + failureDetail(failure));
+                }
+                logDiagnostics(created);
                 return created;
             }
             byte[] original = Files.readAllBytes(file);
             String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(original)).toString();
-            OrderGuardConfig config = parse(text);
+            OrderGuardConfig config = parse(text, previous);
             if (config.legacySchema && !config.readOnly) {
                 try {
                     Path saved = migrationBackup(file, original, config.sourceSchema);
@@ -131,35 +137,65 @@ public final class OrderGuardConfig {
                     config.saveCheckedLocked(file, original);
                     config.diagnostics.add("配置 schema 已迁移到 2；HUD 安全保护独立于 enabled/reorder，原文件保留于 " + saved.getFileName());
                 } catch (IOException | RuntimeException failure) {
+                    // A concurrent editor may have explicitly disabled a feature after the first read.
+                    // Honor its readable fields before protecting the newly saved source.
+                    try {
+                        byte[] latest = Files.readAllBytes(file);
+                        if (!java.util.Arrays.equals(original, latest))
+                            config = parse(StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(latest)).toString(), config);
+                    } catch (IOException | RuntimeException rereadFailure) {
+                        config.diagnostics.add("迁移失败后无法复核新源文件，暂用已解析配置：" + failureDetail(rereadFailure));
+                    }
                     config.legacySchema = true;
-                    config.reorder = false;
                     config.protectSource("配置迁移未确认完成，禁止覆盖现存文件");
-                    config.diagnostics.add("配置迁移未确认完成；已停用重排，现存文件和备份保留：" + failureDetail(failure));
+                    config.diagnostics.add("配置迁移未确认完成；有效内存配置继续生效，现存文件和备份保留：" + failureDetail(failure));
                 }
             }
-            for (String detail : config.diagnostics) OrderGuardMod.LOG.warn("[序衡] {}", detail);
+            remember(file, config);
+            logDiagnostics(config);
             return config;
-        } catch (Throwable failure) {
-            OrderGuardMod.LOG.error("[序衡] 配置读取失败，已停用重排：{}", failure.toString());
-            OrderGuardConfig fallback = defaults();
-            fallback.reorder = false;
-            fallback.diagnostics.add("配置不可用，已使用安全默认值并停用重排：" + failureDetail(failure));
-            try {
-                Path saved = backup(file);
-                if (saved != null) fallback.diagnostics.add("坏配置已备份为 " + saved.getFileName());
-            } catch (IOException | RuntimeException backupFailure) {
-                fallback.protectSource("坏配置备份失败，禁止覆盖原文件");
-                fallback.diagnostics.add("坏配置备份失败；已保留原文件并禁止配置写入：" + failureDetail(backupFailure));
-                for (String detail : fallback.diagnostics) OrderGuardMod.LOG.warn("[序衡] {}", detail);
-                return fallback;
-            }
-            try { fallback.saveChecked(file); }
-            catch (IOException | RuntimeException saveFailure) {
-                fallback.protectSource("安全配置写入未确认完成，禁止覆盖现存文件");
-                fallback.diagnostics.add("安全配置写入未确认完成；现存文件和备份保留：" + failureDetail(saveFailure));
-            }
-            for (String detail : fallback.diagnostics) OrderGuardMod.LOG.warn("[序衡] {}", detail);
+        } catch (IOException | RuntimeException failure) {
+            OrderGuardConfig fallback = recover(previous, failure);
+            logDiagnostics(fallback);
             return fallback;
+        }
+    }
+
+    private static void logDiagnostics(OrderGuardConfig config) {
+        for (String detail : config.diagnostics) OrderGuardMod.LOG.warn("[序衡] {}", detail);
+    }
+
+    private static OrderGuardConfig recover(OrderGuardConfig previous, Exception failure) {
+        OrderGuardConfig fallback = previous == null ? defaults() : previous.copy();
+        fallback.protectSource("原配置无法读取，保留源文件；请修复 JSON 后再保存");
+        fallback.diagnostics.add("配置不可用，原文件保持原样；" + (previous == null ? "使用默认配置" : "恢复同路径上次有效配置")
+                + "，排序仍按有效开关执行：" + failureDetail(failure));
+        return fallback;
+    }
+
+    private static Path sourceKey(Path file) { return file.toAbsolutePath().normalize(); }
+    private static Path recoveryPath(Path file) { return file.resolveSibling(file.getFileName() + ".last-good"); }
+
+    /** Recovery snapshots contain only a complete known schema, never an unknown future document. */
+    private static OrderGuardConfig knownGood(Path file) {
+        OrderGuardConfig memory = LAST_GOOD.get(sourceKey(file));
+        if (memory != null) return memory.copy();
+        try {
+            OrderGuardConfig saved = parse(Files.readString(recoveryPath(file), StandardCharsets.UTF_8));
+            if (!saved.readOnly && !saved.legacySchema && saved.diagnostics.isEmpty()) return saved;
+        } catch (IOException | RuntimeException ignored) {
+            // The original source is still parsed independently; an unavailable optional snapshot cannot disable it.
+        }
+        return null;
+    }
+
+    private static void remember(Path file, OrderGuardConfig config) {
+        OrderGuardConfig snapshot = parse(GSON.toJson(config.effectiveJson()));
+        LAST_GOOD.put(sourceKey(file), snapshot);
+        while (LAST_GOOD.size() > 64) LAST_GOOD.remove(LAST_GOOD.keySet().iterator().next());
+        try { atomicWrite(recoveryPath(file), GSON.toJson(snapshot.effectiveJson()), null); }
+        catch (IOException | RuntimeException failure) {
+            config.diagnostics.add("上次有效配置快照尚未保存；当前内存配置和原文件不受影响：" + failureDetail(failure));
         }
     }
 
@@ -176,14 +212,6 @@ public final class OrderGuardConfig {
         return saved;
     }
 
-    private static Path backup(Path file) throws IOException {
-        if (Files.notExists(file)) return null;
-        Path bad = file.resolveSibling(file.getFileName() + ".bad");
-        if (Files.exists(bad)) bad = file.resolveSibling(file.getFileName() + ".bad-" + java.util.UUID.randomUUID());
-        Files.move(file, bad);
-        return bad;
-    }
-
     private static String failureDetail(Throwable failure) {
         return failure.getClass().getSimpleName() + (failure.getMessage() == null ? "" : ": " + failure.getMessage());
     }
@@ -196,24 +224,36 @@ public final class OrderGuardConfig {
     }
 
     private static OrderGuardConfig parse(String text) {
+        return parse(text, null);
+    }
+
+    private static OrderGuardConfig parse(String text, OrderGuardConfig previous) {
         JsonObject root = JsonParser.parseString(text).getAsJsonObject();
-        OrderGuardConfig config = defaults();
+        OrderGuardConfig config = previous == null ? defaults() : previous.copy();
+        config.diagnostics.clear();
+        config.readOnly = false;
+        config.readOnlyReason = null;
         config.extensions = root.deepCopy();
         int schema = 0;
         if (root.has("schemaVersion")) {
-            JsonElement value = root.get("schemaVersion");
-            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
-                throw new IllegalArgumentException("schemaVersion 必须为非负整数");
-            schema = value.getAsBigDecimal().intValueExact();
-            if (schema < 0) throw new IllegalArgumentException("schemaVersion 不得为负数");
+            try {
+                JsonElement value = root.get("schemaVersion");
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+                    throw new IllegalArgumentException("必须为非负整数");
+                schema = value.getAsBigDecimal().intValueExact();
+                if (schema < 0) throw new IllegalArgumentException("不得为负数");
+            } catch (RuntimeException invalid) {
+                schema = SCHEMA_VERSION;
+                config.readOnly = true;
+                config.readOnlyReason = "schemaVersion 无效，保留文件并禁止自动迁移";
+                config.diagnostics.add("schemaVersion 无效，使用可理解字段且保留原文件：" + failureDetail(invalid));
+            }
         }
         if (schema > SCHEMA_VERSION) {
-            config.enabled = false;
-            config.reorder = false;
             config.readOnly = true;
             config.readOnlyReason = "配置 schema 高于支持版本，禁止降级覆盖";
-            config.diagnostics.add("配置 schema " + schema + " 高于支持版本 " + SCHEMA_VERSION + "；保持文件原样并停用序衡");
-            return config;
+            config.diagnostics.add("配置 schema " + schema + " 高于支持版本 " + SCHEMA_VERSION
+                    + "；保留文件，已知字段采用有效值，其余沿用同路径有效配置或默认值");
         }
         config.sourceSchema = schema;
         config.legacySchema = schema < SCHEMA_VERSION;
@@ -222,36 +262,25 @@ public final class OrderGuardConfig {
                 "writeReport", "compatibilityMonitor", "showCompatibilityPopup", "watchdogTicks", "scanDlcSwitchMaps",
                 "sendLayoutOnLogin", "adoptHostLayout", "strictFullMatch", "dlcOrder", "tables", "pins"))
             if (!root.has(key)) missing.add(key);
-        if (!missing.isEmpty()) config.diagnostics.add("缺失配置字段采用版本 2 默认值：" + String.join(", ", missing));
-        config.enabled = bool(root, "enabled", config.enabled);
-        config.reorder = bool(root, "reorder", config.reorder);
-        config.lockCoreSegment = bool(root, "lockCoreSegment", config.lockCoreSegment);
-        config.requireClientOnDedicatedServer = bool(root, "requireClientOnDedicatedServer",
+        if (!missing.isEmpty()) config.diagnostics.add("缺失配置字段沿用同路径有效值或版本 2 默认值：" + String.join(", ", missing));
+        config.enabled = config.bool(root, "enabled", config.enabled);
+        config.reorder = config.bool(root, "reorder", config.reorder);
+        config.lockCoreSegment = config.bool(root, "lockCoreSegment", config.lockCoreSegment);
+        config.requireClientOnDedicatedServer = config.bool(root, "requireClientOnDedicatedServer",
                 config.requireClientOnDedicatedServer);
-        config.writeReport = bool(root, "writeReport", config.writeReport);
-        config.compatibilityMonitor = bool(root, "compatibilityMonitor", config.compatibilityMonitor);
-        config.showCompatibilityPopup = bool(root, "showCompatibilityPopup", config.showCompatibilityPopup);
-        config.scanDlcSwitchMaps = bool(root, "scanDlcSwitchMaps", config.scanDlcSwitchMaps);
-        config.sendLayoutOnLogin = bool(root, "sendLayoutOnLogin", config.sendLayoutOnLogin);
-        config.adoptHostLayout = bool(root, "adoptHostLayout", config.adoptHostLayout);
-        config.semanticTalentOrder = bool(root, "semanticTalentOrder", config.semanticTalentOrder);
-        config.strictFullMatch = bool(root, "strictFullMatch", config.strictFullMatch);
-        config.debuffDisplaySort = bool(root,"debuffDisplaySort",true);
-        config.debuffDisplayOrder = displayIds(root,"debuffDisplayOrder",true);
-        config.debuffGroupOrder = displayIds(root,"debuffGroupOrder",false);
-        if (root.has("dlcOrder")) {
-            JsonArray array = root.getAsJsonArray("dlcOrder");
-            if (array.size() > 512) throw new IllegalArgumentException("DLC 排序条目过多");
-            java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
-            for (JsonElement element : array) {
-                if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
-                    throw new IllegalArgumentException("DLC 排序身份必须为字符串");
-                String id = element.getAsString();
-                if (id.isBlank() || id.length() > 128 || !ids.add(id))
-                    throw new IllegalArgumentException("DLC 排序身份无效或重复：" + id);
-            }
-            config.dlcOrder = List.copyOf(ids);
-        }
+        config.writeReport = config.bool(root, "writeReport", config.writeReport);
+        config.compatibilityMonitor = config.bool(root, "compatibilityMonitor", config.compatibilityMonitor);
+        config.showCompatibilityPopup = config.bool(root, "showCompatibilityPopup", config.showCompatibilityPopup);
+        config.scanDlcSwitchMaps = config.bool(root, "scanDlcSwitchMaps", config.scanDlcSwitchMaps);
+        config.sendLayoutOnLogin = config.bool(root, "sendLayoutOnLogin", config.sendLayoutOnLogin);
+        config.adoptHostLayout = config.bool(root, "adoptHostLayout", config.adoptHostLayout);
+        config.semanticTalentOrder = config.bool(root, "semanticTalentOrder", config.semanticTalentOrder);
+        config.strictFullMatch = config.bool(root, "strictFullMatch", config.strictFullMatch);
+        config.debuffDisplaySort = config.bool(root,"debuffDisplaySort",config.debuffDisplaySort);
+        config.debuffDisplayOrder = config.ids(root, "debuffDisplayOrder", config.debuffDisplayOrder, 1024, 256,
+                "[a-z0-9_.-]+:[a-z0-9_./-]+");
+        config.debuffGroupOrder = config.ids(root, "debuffGroupOrder", config.debuffGroupOrder, 1024, 256, "[a-z0-9_.-]+");
+        config.dlcOrder = config.ids(root, "dlcOrder", config.dlcOrder, 512, 128, null);
         if (root.has("watchdogTicks")) {
             try {
                 JsonElement ticks = root.get("watchdogTicks");
@@ -268,30 +297,19 @@ public final class OrderGuardConfig {
             for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("tables").entrySet()) {
                 String mode = entry.getValue().isJsonPrimitive()
                         && entry.getValue().getAsJsonPrimitive().isString()
-                        ? entry.getValue().getAsString() : null;
-                String normalized = normalizeMode(mode);
-                config.tableModes.put(entry.getKey(), normalized);
-                if (normalized.equals("audit") && (mode == null || !mode.trim().equalsIgnoreCase("audit")))
-                    config.diagnostics.add("tables." + entry.getKey() + " 模式无效，安全回退为 audit");
+                        ? entry.getValue().getAsString().trim().toLowerCase(java.util.Locale.ROOT) : "";
+                if (List.of("off", "audit", "canonical").contains(mode)) config.tableModes.put(entry.getKey(), mode);
+                else config.diagnostics.add("tables." + entry.getKey() + " 模式无效，沿用有效值 " + config.modeOf(entry.getKey()));
             }
         } else if (root.has("tables")) {
-            config.tableModes.replaceAll((key, mode) -> "audit");
-            config.diagnostics.add("tables 格式无效，所有表改为 audit");
+            config.diagnostics.add("tables 格式无效，逐表沿用同路径有效值或默认模式");
         }
-        if (root.has("pins")) {
-            if (!root.get("pins").isJsonObject()) throw new IllegalArgumentException("pins 必须为对象");
-            for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("pins").entrySet()) {
-                if (!entry.getValue().isJsonArray())
-                    throw new IllegalArgumentException("pins." + entry.getKey() + " 必须为字符串数组");
-                JsonArray array = entry.getValue().getAsJsonArray();
-                List<String> list = new ArrayList<>(array.size());
-                for (JsonElement element : array) {
-                    if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
-                        throw new IllegalArgumentException("pins." + entry.getKey() + "[" + list.size() + "] 必须为字符串");
-                    list.add(element.getAsString());
-                }
-                config.pins.put(entry.getKey(), List.copyOf(list));
-            }
+        if (root.has("pins") && root.get("pins").isJsonObject()) {
+            JsonObject pinObject = root.getAsJsonObject("pins");
+            for (String key : pinObject.keySet())
+                config.pins.put(key, config.ids(pinObject, key, config.pinsOf(key), 4096, 256, null, "pins." + key));
+        } else if (root.has("pins")) {
+            config.diagnostics.add("pins 格式无效，沿用同路径有效偏好或默认值");
         }
         return config;
     }
@@ -304,12 +322,48 @@ public final class OrderGuardConfig {
         };
     }
 
-    private static boolean bool(JsonObject root, String key, boolean fallback) {
+    private boolean bool(JsonObject root, String key, boolean fallback) {
         if (!root.has(key)) return fallback;
         JsonElement value = root.get(key);
-        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
-            throw new IllegalArgumentException(key + " 必须为布尔值");
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+            diagnostics.add(key + " 必须为布尔值，沿用有效值 " + fallback);
+            return fallback;
+        }
         return value.getAsBoolean();
+    }
+
+    private List<String> ids(JsonObject root, String key, List<String> fallback, int limit, int maxLength, String pattern) {
+        return ids(root, key, fallback, limit, maxLength, pattern, key);
+    }
+
+    private List<String> ids(JsonObject root, String key, List<String> fallback, int limit, int maxLength,
+                             String pattern, String field) {
+        if (!root.has(key)) return fallback;
+        JsonElement value = root.get(key);
+        if (!value.isJsonArray()) {
+            diagnostics.add(field + " 必须为字符串数组，沿用有效偏好");
+            return fallback;
+        }
+        JsonArray array = value.getAsJsonArray();
+        if (array.size() > limit) {
+            diagnostics.add(field + " 条目超过 " + limit + "，沿用有效偏好");
+            return fallback;
+        }
+        var result = new java.util.LinkedHashSet<String>();
+        int index = 0;
+        for (JsonElement element : array) {
+            if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
+                diagnostics.add(field + "[" + index++ + "] 必须为字符串，已跳过坏条目");
+                continue;
+            }
+            String id = element.getAsString();
+            if (id.isBlank() || id.length() > maxLength || (pattern != null && !id.matches(pattern)))
+                diagnostics.add(field + "[" + index + "] 身份无效，已跳过坏条目");
+            else if (!result.add(id)) diagnostics.add(field + "[" + index + "] 重复偏好已去重：" + id);
+            index++;
+        }
+        // A nonempty array consisting entirely of corrupt items must not erase a valid preference.
+        return result.isEmpty() && !array.isEmpty() ? fallback : List.copyOf(result);
     }
 
     public void save() {
@@ -325,16 +379,24 @@ public final class OrderGuardConfig {
         return read(path());
     }
 
-    public static OrderGuardConfig read(Path file) {
+    public static synchronized OrderGuardConfig read(Path file) {
+        OrderGuardConfig previous = knownGood(file);
         try {
-            return Files.notExists(file) ? defaults() : parse(Files.readString(file, StandardCharsets.UTF_8));
+            OrderGuardConfig config = Files.notExists(file) ? (previous == null ? defaults() : previous.copy())
+                    : parse(Files.readString(file, StandardCharsets.UTF_8), previous);
+            // Menu reads are intentionally read-only at the filesystem level; cache only in memory.
+            LAST_GOOD.put(sourceKey(file), parse(GSON.toJson(config.effectiveJson())));
+            while (LAST_GOOD.size() > 64) LAST_GOOD.remove(LAST_GOOD.keySet().iterator().next());
+            return config;
         } catch (IOException | RuntimeException failure) {
-            throw new IllegalStateException("无法读取排序设置，请检查 " + FILE_NAME, failure);
+            return recover(previous, failure);
         }
     }
 
     public OrderGuardConfig copy() {
-        OrderGuardConfig copy = parse(GSON.toJson(toJson()));
+        OrderGuardConfig copy = parse(GSON.toJson(effectiveJson()));
+        copy.extensions = extensions.deepCopy();
+        copy.sourceSchema = sourceSchema;
         copy.legacySchema = legacySchema;
         copy.readOnly = readOnly;
         copy.readOnlyReason = readOnlyReason;
@@ -354,7 +416,13 @@ public final class OrderGuardConfig {
         if (readOnly) throw new IOException(readOnlyReason);
         if (legacySchema) throw new IOException("旧版配置尚未完成备份迁移，请重新加载配置后再保存");
         String serialized = GSON.toJson(toJson());
-        parse(serialized); // 保存后的文件也必须能被读取；超限合并偏好不得覆盖有效配置。
+        OrderGuardConfig checked = parse(serialized);
+        if (!checked.diagnostics.isEmpty()) throw new IllegalArgumentException("待保存配置存在无效字段：" + checked.diagnostics);
+        atomicWrite(file, serialized, expectedSource);
+        remember(file, this);
+    }
+
+    private static void atomicWrite(Path file, String serialized, byte[] expectedSource) throws IOException {
         Path absolute = file.toAbsolutePath();
         Files.createDirectories(absolute.getParent());
         Path temporary = Files.createTempFile(absolute.getParent(), "orderguard-", ".tmp");
@@ -380,10 +448,15 @@ public final class OrderGuardConfig {
 
     public JsonObject toJson() {
         if (readOnly) return extensions.deepCopy();
+        return effectiveJson();
+    }
+
+    /** Serialize the usable in-memory fields even when the source document is protected. */
+    private JsonObject effectiveJson() {
         JsonObject root = extensions.deepCopy();
         root.addProperty("schemaVersion", SCHEMA_VERSION);
         root.addProperty("_doc", "序衡：DLC 枚举排序管理。mode=canonical 重排 / audit 只报告 / off 跳过。");
-        root.addProperty("_hudSafety", "HUD 容量安全与联机字典确认始终启用，独立于 enabled/reorder/adoptHostLayout；双端需要 oghud1。仅 debuffDisplaySort 控制显示排序。");
+        root.addProperty("_hudSafety", "HUD 容量安全与联机字典确认始终启用，独立于 enabled/reorder/adoptHostLayout；双端需要 oghud2，布局通道为 og2。仅 debuffDisplaySort 控制显示排序。");
         root.addProperty("debuffDisplaySort",debuffDisplaySort);
         JsonArray hudOrder=new JsonArray();debuffDisplayOrder.forEach(hudOrder::add);root.add("debuffDisplayOrder",hudOrder);
         JsonArray hudGroups=new JsonArray();debuffGroupOrder.forEach(hudGroups::add);root.add("debuffGroupOrder",hudGroups);
@@ -419,20 +492,6 @@ public final class OrderGuardConfig {
         }
         root.add("pins", pinsJson);
         return root;
-    }
-
-    private static List<String> displayIds(JsonObject root,String key,boolean effect) {
-        if(!root.has(key))return List.of();
-        var array=root.getAsJsonArray(key);
-        if(array.size()>1024)throw new IllegalArgumentException("HUD 偏好条目过多");
-        var result=new java.util.LinkedHashSet<String>();
-        for(var value:array) {
-            if(!value.isJsonPrimitive()||!value.getAsJsonPrimitive().isString())throw new IllegalArgumentException("HUD 偏好身份必须为字符串");
-            String id=value.getAsString();
-            if(id.length()>256||!id.matches(effect?"[a-z0-9_.-]+:[a-z0-9_./-]+":"[a-z0-9_.-]+")||!result.add(id))
-                throw new IllegalArgumentException("HUD 偏好身份无效或重复");
-        }
-        return List.copyOf(result);
     }
 
     public String modeOf(String table) {

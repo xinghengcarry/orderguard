@@ -27,7 +27,7 @@ public void error(String message,Object... values){} }}""",
         "net/minecraftforge/fml/loading/FMLPaths.java": """package net.minecraftforge.fml.loading;
 public enum FMLPaths { CONFIGDIR; public java.nio.file.Path get(){ throw new AssertionError("test must use explicit temporary path"); }}""",
     }
-    sources = [args.source.absolute(), PROJECT / "tools/ConfigSchemaHarness.java", PROJECT / "tools/ConfigHarness.java"]
+    sources = [args.source.absolute(), PROJECT / "tools/ConfigRecovery045Harness.java", PROJECT / "tools/ConfigHarness.java"]
     support = args.support_source
     if not support and "LayoutOrdering.Options" in args.source.read_text(encoding="utf-8"):
         package = PROJECT / "src/main/java/com/immortaladdon/orderguard"
@@ -45,16 +45,17 @@ public enum FMLPaths { CONFIGDIR; public java.nio.file.Path get(){ throw new Ass
     gson = PROJECT.parents[4] / "libraries/com/google/code/gson/gson/2.10/gson-2.10.jar"
     classes = out / "classes"
     classes.mkdir(exist_ok=True)
+    (out / "case-files").mkdir(exist_ok=True)
     legacy_workspace = out / "legacy-workspace"
     legacy_workspace.mkdir(exist_ok=True)
     commands = [[str(args.java_home / "bin/javac.exe"), "-encoding", "UTF-8", "-proc:none", "--release", "17",
                  "-cp", str(gson), "-d", str(classes), *map(str, sources)],
                 [str(args.java_home / "bin/java.exe"), "-cp", os.pathsep.join(map(str, [classes, gson])),
-                 "ConfigSchemaHarness", str(out / "case-files")],
+                 "ConfigRecovery045Harness", str(out / "case-files")],
                 [str(args.java_home / "bin/java.exe"), "-cp", os.pathsep.join(map(str, [classes, gson])), "ConfigHarness"]]
-    names = ("compile", "config-schema", "legacy-config")
+    names = ("compile", "config-recovery-045", "config-roundtrip")
     result = {"status": "FAIL", "source": str(args.source.absolute()), "sourceInputs": source_inputs,
-              "scope": "actual config and optional pure sorting code; log and unused FMLPaths stubbed; Java 17 process-local I/O failure injection",
+              "scope": "actual 0.4.5 config parser and I/O; log and unused FMLPaths stubbed; isolated recovery, field-level repairs, schema compatibility and I/O failure injection",
               "commands": commands,
               "checks": [{"name": name, "status": "SKIP", "log": str(out / (str(index) + ".log"))}
                          for index, name in enumerate(names)]}

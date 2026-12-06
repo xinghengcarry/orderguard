@@ -405,6 +405,8 @@ public final class OrderReport {
                 cp = os.pathsep.join(map(str, [api, forge, mc, *jars]))
                 run(javac, ["-encoding", "UTF-8", "-proc:none", "-cp", cp, "-d", api, PROJECT / "tools/ForgeApiCheck.java"])
                 print("Forge API", forge_version, flush=True)
-                run(java, ["-cp", cp, "ForgeApiCheck"])
+                api_args = ["-cp", cp, "ForgeApiCheck"]
+                if args.release: api_args.append(args.release.resolve())
+                run(java, api_args)
 
 if __name__ == "__main__": main()

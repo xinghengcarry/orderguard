@@ -8,16 +8,9 @@ import net.minecraft.world.item.*;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 
-/**
- * 在探索效果生成武器或护甲池后按职业归属过滤内容。
- *
- * <p>高优先级的 {@code STORE} 注入只替换局部池，不提前结束核心方法；过滤后为空时放入 {@link Items#AIR}，
- * 因为下游按池大小取随机项，不能把已关闭内容恢复成有效奖励。</p>
- */
-// 在池构建后过滤；旧 DCR 的 RETURN 回调仍可继续执行。
-@Mixin(targets = "com.tearhpi.immortal.unknownarea.exploration.ExplorationEffects", remap = false, priority = 2000)
+/** Filters the actual list construction result before storage and before DCR RETURN callbacks. */
+@Mixin(targets = "com.tearhpi.immortal.unknownarea.exploration.ExplorationEffects", remap = false, priority = 1)
 public abstract class ExplorationContentMixin {
-    @ModifyVariable(method = {"weaponPool", "armorPool"}, at = @At("STORE"), ordinal = 0)
     private static List<? extends Item> orderguard$filter(List<? extends Item> pool) {
         List<? extends Item> kept = ContentPools.filter(pool, DcrAccess.state(), item -> {
             ResourceLocation key = BuiltInRegistries.ITEM.getKey(item);

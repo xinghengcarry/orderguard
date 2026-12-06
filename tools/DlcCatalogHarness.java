@@ -122,9 +122,19 @@ public final class DlcCatalogHarness {
                 .equals(List.of("null_theme_menu", "z_alpha")), "no menu plus semantic disabled honors custom pins");
         custom.lockCoreSegment = false;
         Map<String, List<String>> beforeInvalid = currentKeys();
+        Map<String, String> contentBeforeInvalid = currentContents();
+        ManagedTable tags = Tables.byId("tags");
+        List<String> expectedIndependentTags = LayoutOrdering.resolve(custom.sortOptions(), OrderGuard.sortSnapshots(),
+                Map.of("profession", Baseline.of("profession"), "talent", Baseline.of("talent")))
+                .plan("tags", tags.snapshot(false, new ArrayList<>()), tags.baseline()).keys;
         var invalid = Normalization.run(Tables.all(), custom, true);
         check(invalid.failed() && invalid.tables().get("profession").error.contains("NONE"), "unlocked sorting cannot displace the core byId(0) sentinel");
-        check(currentKeys().equals(beforeInvalid), "invalid sentinel plan leaves every table unchanged");
+        Map<String, List<String>> afterInvalid = currentKeys();
+        check(afterInvalid.get("profession").equals(beforeInvalid.get("profession")) && afterInvalid.get("talent").equals(beforeInvalid.get("talent")),
+                "invalid profession sentinel plan leaves the joint profession/talent transaction unchanged");
+        check(currentKeys().get("tags").equals(expectedIndependentTags), "independent valid tags transaction still completes");
+        check(currentContents().equals(contentBeforeInvalid), "all real tables retain exactly the original content despite partial group completion");
+        beforeInvalid = currentKeys();
         var remote = new LinkedHashMap<>(beforeInvalid);
         var wrongOrder = new ArrayList<>(remote.get("profession")); Collections.reverse(wrongOrder); remote.put("profession", wrongOrder);
         var rejected = HostAlignment.run(Tables.all(), custom, remote);
@@ -154,6 +164,11 @@ public final class DlcCatalogHarness {
         Map<String, List<String>> keys = new LinkedHashMap<>();
         for (ManagedTable table : Tables.all()) keys.put(table.id(), table.snapshot(false, new ArrayList<>()).keys());
         return keys;
+    }
+    private static Map<String, String> currentContents() {
+        Map<String, String> hashes = new LinkedHashMap<>();
+        for (ManagedTable table : Tables.all()) hashes.put(table.id(), Fingerprint.contentHash(table.snapshot(false, new ArrayList<>()).entries));
+        return hashes;
     }
     private static void rejects(Runnable action, String name) {
         try { action.run(); } catch (UnsupportedOperationException expected) { check(true, name); return; }

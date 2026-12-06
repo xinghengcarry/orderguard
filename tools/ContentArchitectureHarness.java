@@ -68,6 +68,7 @@ public final class ContentArchitectureHarness {
         DcrAccess.serverStarted(a);
         check(DcrAccess.available() && DcrAccess.diagnostic().backend().equals("stellaraxis"), "server-ready refresh recovers first negative");
         Backend.masks.put("LEIYU",1);
+        DcrAccess.queries(a).read(); // ServerStarted now eagerly captures the initial authority snapshot.
         check(DcrAccess.state().mask("LEIYU")==1, "world A cached state");
         int attempts=DcrAccess.diagnostic().attempts();
         for(int i=0;i<100;i++) DcrAccess.state();
@@ -169,17 +170,17 @@ public final class ContentArchitectureHarness {
     }
     public static class Backend {
         public enum Category { TALENT,EVENT,WEAPON }
-        static final Map<String,Integer> masks=new HashMap<>();static int writes,reads,failAt=-1,failReadAt=-1;static boolean failAfter,skipPersist,skipDirty,failRestore;
-        static void reset(){masks.clear();writes=reads=0;failAt=failReadAt=-1;failAfter=skipPersist=skipDirty=failRestore=false;}
-        public static String body(){if(++reads==failReadAt)throw new IllegalStateException("read fault");StringBuilder out=new StringBuilder();masks.forEach((p,m)->{for(Category c:Category.values())if((m&(1<<c.ordinal()))!=0)out.append("C:").append(p).append(':').append(c).append('\n');});return out.toString();}
+        static final Map<String,Integer> masks=new HashMap<>();static int writes,reads,failAt=-1,failReadAt=-1;static boolean failAfter,skipPersist,skipDirty,failRestore,nullBody,unknownBody;
+        static void reset(){masks.clear();writes=reads=0;failAt=failReadAt=-1;failAfter=skipPersist=skipDirty=failRestore=nullBody=unknownBody=false;}
+        public static String body(){if(nullBody)return null;if(unknownBody)return "C:LEIYU:UNKNOWN";if(++reads==failReadAt)throw new IllegalStateException("read fault");StringBuilder out=new StringBuilder();masks.forEach((p,m)->{for(Category c:Category.values())if((m&(1<<c.ordinal()))!=0)out.append("C:").append(p).append(':').append(c).append('\n');});return out.toString();}
         public static boolean toggle(MinecraftServer s,String p){writes++;fault(false);masks.put(p,masks.getOrDefault(p,0)==7?0:7);persist(s);fault(true);return masks.get(p)==7;}
         public static boolean toggle(MinecraftServer s,String p,Category c){if(failRestore)throw new IllegalStateException("rollback fault");writes++;fault(false);masks.put(p,masks.getOrDefault(p,0)^(1<<c.ordinal()));persist(s);fault(true);return(masks.get(p)&(1<<c.ordinal()))!=0;}
         static void fault(boolean after){if(writes==failAt && failAfter==after)throw new IllegalStateException("toggle fault");}
-        static void persist(MinecraftServer server){if(server==null||skipPersist)return;server.storage.remember(new Data(new HashMap<>(masks)));if(!skipDirty)server.storage.data.setDirty();}
-    }
+        static void persist(MinecraftServer server){if(server==null||skipPersist)return;server.storage.remember(new Backend.Data(new HashMap<>(masks)));if(!skipDirty)server.storage.data.setDirty();}
     public static final class Data extends SavedData {
         private final Map<String,Integer> values;Data(Map<String,Integer> values){this.values=values;}
         public CompoundTag save(CompoundTag tag){ListTag names=new ListTag(),categories=new ListTag();values.forEach((p,m)->{for(Backend.Category c:Backend.Category.values())if((m&(1<<c.ordinal()))!=0)categories.add(p+":"+c);});tag.put("Disabled",names);tag.put("Categories",categories);return tag;}
+    }
     }
     private static void check(boolean condition,String message){checks++;if(!condition)throw new AssertionError(message);}
 }

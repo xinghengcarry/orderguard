@@ -86,6 +86,11 @@ public final class DcrAccess{private static final java.util.Map<String,Integer> 
  public static ContentStatePort queries(net.minecraft.server.MinecraftServer server){return DcrAccess::view;}
  public static DcrCommandPort commands(net.minecraft.server.MinecraftServer server){return(p,c,on)->{commands++;int before=masks.getOrDefault(p,0),after=ContentChangeService.desired(before,c,on);if(before!=after){writes++;masks.put(p,after);}return view();};}}''',
     }
+    stubs["com/immortaladdon/orderguard/content/ContentManagementCapabilities.java"] = """package com.immortaladdon.orderguard.content;
+public final class ContentManagementCapabilities {public static String fault;
+public static java.util.Optional<String> disabledReason(String p){return java.util.Optional.ofNullable(fault);}
+public static String statusMessage(){return fault==null?"":"adapter unavailable: "+fault;}}
+"""
     try:
         sources = []
         for relative, text in stubs.items():

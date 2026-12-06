@@ -5,6 +5,7 @@ import com.immortaladdon.orderguard.layout.*;
 import com.immortaladdon.orderguard.report.TableResult;
 import com.immortaladdon.orderguard.sort.LayoutOrdering;
 import com.immortaladdon.orderguard.table.ManagedTable;
+import com.immortaladdon.orderguard.table.Baseline;
 import java.util.*;
 
 /** 主机布局的全表预检、执行和逆序恢复；不依赖网络编解码或全局注册表，由调用者串行执行。 */
@@ -54,22 +55,33 @@ public final class HostAlignment {
         List<String> notes = new ArrayList<>();
         if (attempt > 1) notes.add("预检期间表发生变化，已重新规划（第 " + attempt + " 轮）");
         List<ManagedTable> candidates = new ArrayList<>();
+        Set<String> writable = new HashSet<>();
         boolean failed = false;
 
         for (ManagedTable table : tables) {
             boolean managed = table.rewritable() && "canonical".equals(config.modeOf(table.id()));
-            if (managed) { expected.add(table.id()); candidates.add(table); }
-            if (!managed && (config.dlcOrder.isEmpty() || !List.of("profession", "talent").contains(table.id()))) continue;
-            String captureStage = "baseline";
-            try {
-                baselines.put(table.id(), table.baseline());
-                captureStage = "capture";
-                snapshots.put(table.id(), table.snapshot(managed, notes));
-            }
-            catch (Throwable failure) {
-                failed = true; notes.add(table.id() + "：" + TableOperations.describe(failure));
-                preflightFailure(results, table.id(), config.modeOf(table.id()), snapshots.get(table.id()),
-                        failure, "baseline".equals(captureStage) ? FailureCode.BASELINE_READ_FAILED : FailureCode.READ_FAILED, captureStage);
+            boolean participating = managed || remoteTables.containsKey(table.id());
+            if (participating) { expected.add(table.id()); candidates.add(table); }
+            if (managed) writable.add(table.id());
+            if (!participating && (config.dlcOrder.isEmpty() || !List.of("profession", "talent").contains(table.id()))) continue;
+            for (int read = 1; read <= SnapshotChecks.MAX_ATTEMPTS; read++) {
+                String captureStage = "baseline";
+                try {
+                    if (read > 1) Baseline.retryTransientRead();
+                    baselines.put(table.id(), table.baseline());
+                    captureStage = "capture";
+                    snapshots.put(table.id(), table.snapshot(managed, notes));
+                    break;
+                }
+                catch (Throwable failure) {
+                    if (read < SnapshotChecks.MAX_ATTEMPTS) {
+                        notes.add(table.id() + " 读取暂未完成，有限复核 " + read + "/" + SnapshotChecks.MAX_ATTEMPTS + "：" + TableOperations.describe(failure));
+                        continue;
+                    }
+                    failed = true; notes.add(table.id() + "：" + TableOperations.describe(failure));
+                    preflightFailure(results, table.id(), config.modeOf(table.id()), snapshots.get(table.id()),
+                            failure, "baseline".equals(captureStage) ? FailureCode.BASELINE_READ_FAILED : FailureCode.READ_FAILED, captureStage);
+                }
             }
         }
         LayoutOrdering.Rules rules = null;
@@ -83,9 +95,9 @@ public final class HostAlignment {
             String id = table.id();
             List<String> remote = remoteTables.get(id);
             if (remote == null) {
-                failed = true; notes.add(id + "：主机与本端表模式不同");
+                failed = true; notes.add(id + "：主机未提供该表的实际身份布局，不能由模式配置推断序号一致");
                 preflightFailure(results, id, config.modeOf(id), snapshots.get(id),
-                        new IllegalStateException("主机与本端表模式不同"), FailureCode.HOST_PREFLIGHT_FAILED, "identity");
+                        new IllegalStateException("缺少主机实际身份布局"), FailureCode.HOST_PREFLIGHT_FAILED, "identity");
                 continue;
             }
             Snapshot before = snapshots.get(id);
@@ -100,8 +112,12 @@ public final class HostAlignment {
                 Set<String> local = new LinkedHashSet<>(before.keys()), remoteKeys = new HashSet<>(remote);
                 for (String key : remote) if (!local.contains(key)) missing.add(id + ":" + key);
                 for (String key : local) if (!remoteKeys.contains(key)) extra.add(id + ":" + key);
-                Plan plan = LayoutPlanner.planAgainstRemote(before, remote, rules.pinsOf(id));
+                Plan plan = remote.isEmpty() && before.entries.isEmpty()
+                        ? LayoutPlanner.plan(before, baselines.get(id), rules.pinsOf(id), rules.lockCore())
+                        : LayoutPlanner.planAgainstRemote(before, remote, rules.pinsOf(id));
                 table.validateOrder(plan.ordered);
+                if (!writable.contains(id) && (!TableOperations.contiguous(id, before) || !before.keys().equals(remote)))
+                    throw new IllegalStateException("本端只读模式与主机实际布局不同，不能安全写入；请统一实际布局或开启该表排序");
                 plans.put(id, plan);
             } catch (Throwable failure) {
                 failed = true; notes.add(id + "：" + TableOperations.describe(failure));
@@ -111,8 +127,8 @@ public final class HostAlignment {
             }
         }
         if (!expected.equals(remoteTables.keySet())) {
-            failed = true; notes.add("双端参与同步的表集合不同");
-            preflightFailure(results, "layout", "canonical", null, new IllegalStateException("双端参与同步的表集合不同"),
+            failed = true; notes.add("主机布局含本端无法验证的表，或缺少本端必需的身份布局");
+            preflightFailure(results, "layout", "canonical", null, new IllegalStateException("主机布局身份表不完整或能力未知"),
                     FailureCode.HOST_PREFLIGHT_FAILED, "identity");
         }
         if (config.strictFullMatch && !extra.isEmpty()) {
@@ -124,13 +140,14 @@ public final class HostAlignment {
 
         for (ManagedTable table : tables) {
             if (!snapshots.containsKey(table.id())) continue;
-            try { SnapshotChecks.verify(table, snapshots.get(table.id()), expected.contains(table.id())); }
+            try { SnapshotChecks.verify(table, snapshots.get(table.id()), writable.contains(table.id())); }
             catch (SnapshotChecks.Changed changed) {
                 if (attempt < SnapshotChecks.MAX_ATTEMPTS) throw changed;
                 failed = true; notes.add(TableOperations.describe(changed));
                 preflightFailure(results, table.id(), config.modeOf(table.id()), snapshots.get(table.id()), changed,
                         FailureCode.SNAPSHOT_CHANGED, "preflight");
             } catch (Throwable failure) {
+                if (attempt < SnapshotChecks.MAX_ATTEMPTS) throw new SnapshotChecks.Changed(table.id());
                 failed = true; notes.add(table.id() + "：" + TableOperations.describe(failure));
                 preflightFailure(results, table.id(), config.modeOf(table.id()), snapshots.get(table.id()), failure,
                         FailureCode.READ_FAILED, "preflight");
@@ -150,13 +167,29 @@ public final class HostAlignment {
             try {
                 Plan plan = plans.get(table.id());
                 TableOperations.planned(result, plan);
-                transaction.apply(table, before, plan, result);
+                if (writable.contains(table.id())) transaction.apply(table, before, plan, result);
+                else {
+                    SnapshotChecks.verify(table, before, false);
+                    result.status = "UNCHANGED";
+                    result.contentAfter = result.contentBefore;
+                    result.notes.add("模式不同，已核验实际身份和绝对序号完全一致，未写入只读表");
+                }
                 applied.put(table.id(), result.after);
             } catch (Throwable failure) {
                 failed = true;
                 TableOperations.failed(table, result, failure, FailureCode.TABLE_WRITE_FAILED, "write");
                 notes.add(table.id() + "：" + result.error);
                 break;
+            }
+        }
+        if (!failed) for (ManagedTable table : candidates) {
+            TableResult result = results.get(table.id());
+            try {
+                Normalization.verifyPublication(table, result, applied.get(table.id()));
+            } catch (Throwable failure) {
+                failed = true;
+                TableOperations.failed(table, result, failure, FailureCode.TABLE_VALIDATION_FAILED, "postflight");
+                notes.add(table.id() + "：" + result.error);
             }
         }
         if (failed) {

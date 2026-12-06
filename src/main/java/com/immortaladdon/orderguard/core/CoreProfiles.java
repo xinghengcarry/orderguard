@@ -76,6 +76,11 @@ public final class CoreProfiles {
         return new Profile("native-registration","当前核心原生注册顺序",tables);
     }
 
+    /** Read one raw table without parsing unrelated tables or executing core code. */
+    public static List<String> nativeTable(Map<String,byte[]> raw, String table) {
+        return CoreNativeOrder.readTable(raw, table);
+    }
+
     private static JsonObject read(String path) throws IOException {
         try (var stream = CoreProfiles.class.getResourceAsStream(path)) {
             if (stream == null) throw new IOException("内置资源缺失：" + path);

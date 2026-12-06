@@ -6,7 +6,7 @@ import com.immortaladdon.orderguard.core.CoreProfiles;
 
 /** Wire identities and budgets. Neither local ordinals nor presentation preferences enter the digest. */
 public record DebuffContract(List<Entry> entries, String digest) {
-    public static final String PROTOCOL = "oghud1";
+    public static final String PROTOCOL = "oghud2";
     // 1024 * (256 UTF-8 bytes + metadata) fits the 512 KiB descriptor budget.
     public static final int MAX_TYPES = 1024, MAX_ID = 256, MAX_BYTES = 524288;
     public record Entry(String id, boolean leveled, boolean powerful, int maxLevel) {
@@ -20,8 +20,8 @@ public record DebuffContract(List<Entry> entries, String digest) {
     public DebuffContract {
         entries = canonical(entries);
         StringBuilder text = new StringBuilder(PROTOCOL).append('\n');
-        for (Entry e : entries) text.append(e.id()).append('|').append(e.leveled()).append('|')
-                .append(e.powerful()).append('|').append(e.maxLevel()).append('\n');
+        for (Entry e : entries) text.append(e.id()).append('|').append(e.leveled())
+                .append('\n');
         String computed = CoreProfiles.sha256(text.toString().getBytes(StandardCharsets.UTF_8));
         if (!digest.isEmpty() && !digest.equals(computed)) throw new IllegalArgumentException("Debuff digest mismatch");
         digest = computed;

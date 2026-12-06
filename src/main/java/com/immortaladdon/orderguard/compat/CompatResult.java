@@ -29,8 +29,9 @@ public record CompatResult(boolean ready, boolean enabled, boolean complete, Str
     public String summary() {
         if (!enabled) return "兼容监测已关闭";
         if (!ready) return "启动兼容监测尚未完成";
-        if (unresolved() > 0) return "发现 " + unresolved() + " 项问题／风险，已修复 " + repaired() + " 项";
-        if (repaired() > 0) return "发现并修复 " + repaired() + " 项启动冲突";
+        String scope = complete ? "" : "部分 DLC 检测未完成；";
+        if (unresolved() > 0) return scope + "发现 " + unresolved() + " 项问题／风险，已修复 " + repaired() + " 项";
+        if (repaired() > 0) return scope + "发现并修复 " + repaired() + " 项启动冲突";
         if (!complete) return "部分 DLC 检测未完成，请查看报告";
         return "DLC 检测范围内未发现冲突";
     }

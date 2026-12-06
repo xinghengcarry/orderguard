@@ -32,7 +32,7 @@ public final class DebuffPresentation {
             DebuffType[] types=HudTexturesAccessor.orderguard$types();
             for(int i=0;i<Math.min(types.length,current.length);i++)originals.put(types[i],current[i]);
         }
-        ResourceLocation[] next=new ResourceLocation[snapshot.size()+HudMarks.count()];
+        ResourceLocation[] next=new ResourceLocation[snapshot.size()+snapshot.markCount()];
         for(int i=0;i<snapshot.size();i++) {
             var id=new ResourceLocation(snapshot.contract.entries().get(i).id());
             var fallback=new ResourceLocation(id.getNamespace(),"textures/mob_effect/"+id.getPath()+".png");
@@ -43,7 +43,7 @@ public final class DebuffPresentation {
             }
             next[i]=texture;
         }
-        for(int i=0;i<HudMarks.count();i++)next[snapshot.size()+i]=HudMarks.texture(i);
+        for(int i=0;i<snapshot.markCount();i++)next[snapshot.size()+i]=HudMarks.texture(snapshot.localMarkIndex(i));
         HudTexturesAccessor.orderguard$textures(next);published=next;previous=snapshot;resources=manager;
     }
     public static void reset(){previous=null;resources=null;}

@@ -18,11 +18,13 @@ public abstract class HudCacheMixin {
     @Shadow private int activeCount;
     @Inject(method="refreshDebuffs",at=@At("HEAD"),cancellable=true,require=1)
     private void orderguard$refresh(Mob mob,_ImmortalMob synced,Font font,CallbackInfo ci) {
-        if(DebuffNetwork.client()==null){activeCount=0;ci.cancel();return;}
+        ci.cancel();
+        try {
         var view=DebuffHud.view(mob);
+        DebuffClientStatus.show(view);
         var snapshot=view.snapshot();
         int[] order=DebuffPresentation.order(snapshot);
-        int length=snapshot.size()+HudMarks.count();
+        int length=snapshot.size()+snapshot.markCount();
         DebuffPresentation.textures(snapshot);
         if(active.length!=length){active=new int[length];levels=new int[length];levelText=new String[length];levelWidth=new int[length];}
         activeCount=0;
@@ -30,17 +32,22 @@ public abstract class HudCacheMixin {
         for(int wire:order) {
             DebuffType type=snapshot.type(wire);if(type==DebuffType.FROZEN)continue;
             var local=mob.getEffect(type.effect());
-            int level=Math.max(view.levels()[wire],local==null?0:(int)Math.min(Integer.MAX_VALUE,(long)local.getAmplifier()+1));
+            int level=Math.max(view.levels()[wire],local==null?0:DebuffHud.displayLevel(local.getAmplifier()));
             if(level<=0)continue;
             active[activeCount++]=wire;
-            levels[wire]=type.isLeveled()?level:0;
+            levels[wire]=snapshot.contract.entries().get(wire).leveled()?level:0;
             levelText[wire]=levels[wire]>0?Integer.toString(levels[wire]):null;
             levelWidth[wire]=levelText[wire]==null?0:font.width(levelText[wire]);
         }
-        int marks=synced.immortal$getSyncedMarkMask();
-        for(int i=0;i<HudMarks.count();i++)if((marks&(1<<i))!=0||mob.hasEffect(HudMarks.effect(i))) {
+        int marks=view.marks();
+        for(int i=0;i<snapshot.markCount();i++)if((marks&(1<<i))!=0||mob.hasEffect(snapshot.markEffect(i))) {
             int icon=snapshot.size()+i;active[activeCount++]=icon;levels[icon]=0;levelText[icon]=null;levelWidth[icon]=0;
         }
-        ci.cancel();
+        }
+        catch(RuntimeException unavailable){
+            activeCount=0;
+            DebuffClientStatus.show("本地 HUD 暂不能安全更新，正在重试："+unavailable.getMessage());
+            DebuffNetwork.failClient(unavailable);return;
+        }
     }
 }

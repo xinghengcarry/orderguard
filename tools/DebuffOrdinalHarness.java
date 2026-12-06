@@ -43,7 +43,8 @@ public final class DebuffOrdinalHarness {
         plan=collision();final var collisionPlan=plan;
         for(int slot:new int[]{20,21}) {
             int[] occupied=new int[23];occupied[slot]=9;
-            reject(()->collisionPlan.switchValues(occupied,"occupied"),"occupied switch slot");
+            if(slot==21)reject(()->collisionPlan.switchValues(occupied,"occupied"),"ambiguous old ordinal");
+            else reject(()->collisionPlan.switchValues(occupied,"occupied"),"universe cannot prove identity");
         }
         check(TestType.PARSE.ordinal()==21,"cache rejection did not write ordinal");
         var failValidation=new OrdinalRepairPlan.Change() {

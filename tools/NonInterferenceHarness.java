@@ -170,14 +170,34 @@ public final class NonInterferenceHarness {
         talents.add(new Talent("a_guard","a",Profession.SOLDIER,3,false,false,0,Set.of(),""));
         Object[] saved=talents.toArray();
         Object disabled=Reflect.getStatic(Profession.class,"DISABLED");
-        Fake fault=new Fake("fault");fault.onWrite=()->{throw new IllegalStateException("final write fails");};
-        var result=Normalization.run(List.of(new ProfessionTable(),new TalentTable(),fault),config(),true);
+        // A fault in the same career dependency group must roll both real tables back.
+        // An unrelated fake table belongs to another group and no longer undoes career writes.
+        ManagedTable talentTable=new TalentTable();
+        ManagedTable fault=new ManagedTable() {
+            public String id(){return talentTable.id();}
+            public String describe(){return talentTable.describe();}
+            public boolean rewritable(){return talentTable.rewritable();}
+            public List<String> baseline(){return talentTable.baseline();}
+            public Snapshot snapshot(boolean caches,List<String> notes){return talentTable.snapshot(caches,notes);}
+            public void validateOrder(List<Entry> ordered){talentTable.validateOrder(ordered);}
+            public Object monitor(){return talentTable.monitor();}
+            public boolean needsWrite(Snapshot before,List<Entry> ordered){return talentTable.needsWrite(before,ordered);}
+            public Undo checkpoint(Snapshot before){return talentTable.checkpoint(before);}
+            public void apply(Snapshot before,List<Entry> ordered,List<String> notes) throws Exception {
+                talentTable.apply(before,ordered,notes);
+                throw new IllegalStateException("injected failure after actual career write");
+            }
+        };
+        var result=Normalization.run(List.of(new ProfessionTable(),fault),config(),true);
         check(result.failed(),"real-core late write fault rejected");
         check(Reflect.getStatic(Profession.class,"$VALUES")==withHole && withHole[1]==null,"original enum array and hole restored");
         check(Reflect.getStatic(Talent.class,"ALL")==talents && same(saved,talents.toArray()),"original talent list, null and all instances restored");
         check(Reflect.getStatic(Profession.class,"DISABLED")==disabled,"original EnumSet object retained");
         check(result.tables().get("profession").status.equals("ROLLED_BACK")
-                && result.tables().get("talent").status.equals("ROLLED_BACK"),"raw restoration verified");
+                && result.tables().get("talent").status.equals("FAILED")
+                && result.tables().get("talent").failureStage.equals("write")
+                && result.tables().get("talent").notes.stream().noneMatch(note->note.contains("恢复失败")),
+                "raw restoration verified while failing table retains original write failure");
     }
     @SuppressWarnings("unchecked")
     private static void noOp() {
@@ -261,20 +281,33 @@ public final class NonInterferenceHarness {
             check(files.noneMatch(f->f.toString().endsWith(".tmp")),"atomic report leaves no temporary file");
         }
     }
+    @SuppressWarnings("unchecked")
     private static void baselineRetry() throws Exception {
         Baseline.load();Object values=Reflect.getStatic(Profession.class,"$VALUES");
-        setBaseline("selected",null);setBaseline("error","unsupported core");setBaseline("transientReadFailure",false);
-        Baseline.retryTransientRead();rejectBaseline("unsupported signature stays rejected");
-        setBaseline("error","temporary I/O failure");setBaseline("transientReadFailure",true);setBaseline("attempts",1);
+        List<String> talent=Baseline.of("talent");
+        Map<String,List<String>> selected=(Map<String,List<String>>)baselineState("selected");
+        Map<String,String> errors=(Map<String,String>)baselineState("errors");
+        Set<String> transientFailures=(Set<String>)baselineState("transientFailures");
+        Map<String,Integer> attempts=(Map<String,Integer>)baselineState("attempts");
+        selected.remove("profession");errors.put("profession","native structure failure");
+        transientFailures.remove("profession");attempts.put("profession",1);
+        Baseline.retryTransientRead();rejectBaseline("non-I/O native structure failure stays rejected");
+        check(Baseline.of("talent")==talent,"unrelated cached table remains available after profession failure");
+        errors.put("profession","temporary I/O failure");transientFailures.add("profession");attempts.put("profession",1);
         rejectBaseline("diagnostic reads never retry by themselves");
+        check(attempts.get("profession")==1,"diagnostic reads do not consume another native read attempt");
         Baseline.retryTransientRead();Baseline.load();
-        check(Baseline.error()==null && Baseline.signatures().size()==4,"stage retry revalidates full supported signature");
-        setBaseline("selected",null);setBaseline("error","temporary I/O failure");setBaseline("transientReadFailure",true);setBaseline("attempts",3);
-        Baseline.retryTransientRead();rejectBaseline("retry budget remains bounded");
+        check(Baseline.error()==null && Baseline.signatures().size()==4 && attempts.get("profession")==2,
+                "stage retry rereads the affected raw native table and preserves all diagnostic signatures");
+        check(Baseline.of("talent")==talent,"profession retry never rereads an unrelated cached native table");
+        selected.remove("profession");errors.put("profession","temporary I/O failure");
+        transientFailures.add("profession");attempts.put("profession",3);
+        Baseline.retryTransientRead();rejectBaseline("per-table retry budget remains bounded");
+        check(attempts.get("profession")==3,"exhausted retry budget does not read again");
         check(Reflect.getStatic(Profession.class,"$VALUES")==values,"baseline retry does not mutate game tables");
     }
-    private static void setBaseline(String name,Object value) throws Exception {
-        var field=Baseline.class.getDeclaredField(name);field.setAccessible(true);field.set(null,value);
+    private static Object baselineState(String name) throws Exception {
+        var field=Baseline.class.getDeclaredField(name);field.setAccessible(true);return field.get(null);
     }
     private static void rejectBaseline(String message) {
         try{Baseline.load();throw new AssertionError(message);}catch(IllegalStateException expected){checks++;}

@@ -22,7 +22,25 @@ public final class ContentState {
         }
         return new ContentState(values);
     }
-    public int mask(String profession) { return masks.getOrDefault(ContentIdentity.canonical(profession), 0); }
+    public int mask(String profession) { return masks.getOrDefault(ContentIdentity.canonical(profession), masks.getOrDefault("*", 0)); }
+    public Map<String, Integer> masks() { return masks; }
+    /** Authority reads must not turn a null or unknown protocol into an all-enabled world. */
+    static ContentState authority(String body) {
+        if (body == null) throw new IllegalStateException("DCR 返回空状态对象");
+        for (String line : body.split("\n")) {
+            if (line.isBlank()) continue;
+            String[] parts = line.trim().split(":", -1);
+            if (parts.length == 2 && parts[0].equals("P") && !parts[1].isBlank()) continue;
+            if (parts.length == 3 && parts[0].equals("C") && !parts[1].isBlank()) {
+                try { if (ContentCategory.valueOf(parts[2]) != ContentCategory.ALL) continue; }
+                catch (IllegalArgumentException unknown) { /* report the authority protocol below */ }
+            }
+            throw new IllegalStateException("DCR 状态协议包含无法解释的条目");
+        }
+        return parse(body);
+    }
+    @Override public boolean equals(Object other) { return other instanceof ContentState state && masks.equals(state.masks); }
+    @Override public int hashCode() { return masks.hashCode(); }
     public boolean anyDisabled(ContentCategory category) {
         return masks.values().stream().anyMatch(mask -> (mask & category.mask) == category.mask);
     }

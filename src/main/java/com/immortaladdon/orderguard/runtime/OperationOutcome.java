@@ -7,7 +7,7 @@ import java.util.*;
 public record OperationOutcome(long inputLayoutGeneration, long operationId, Status status,
                                FailureCode code, boolean publishable,
                                Map<String, TableSummary> tables) {
-    public enum Status { SUCCESS, PREFLIGHT_FAILED, WRITE_FAILED, ROLLBACK_FAILED }
+    public enum Status { SUCCESS, PARTIAL_SUCCESS, RECOVERED, PREFLIGHT_FAILED, WRITE_FAILED, ROLLBACK_FAILED }
     public OperationOutcome {
         Objects.requireNonNull(status); Objects.requireNonNull(code);
         tables = Collections.unmodifiableMap(new LinkedHashMap<>(tables));
@@ -17,12 +17,15 @@ public record OperationOutcome(long inputLayoutGeneration, long operationId, Sta
                                         boolean failed, boolean preflightFailed, FailureCode fallback) {
         Map<String, TableSummary> summaries = new LinkedHashMap<>();
         results.forEach((id, result) -> summaries.put(id, TableSummary.of(result)));
-        FailureCode code = results.values().stream().filter(r -> r.failureCode == FailureCode.ROLLBACK_CONFLICT)
-                .map(r -> r.failureCode).findFirst().orElseGet(() -> results.values().stream()
-                        .filter(r -> "FAILED".equals(r.status) && r.failureCode != FailureCode.NONE)
-                        .map(r -> r.failureCode).findFirst().orElse(failed ? fallback : FailureCode.NONE));
-        Status status = !failed ? Status.SUCCESS : code == FailureCode.ROLLBACK_CONFLICT
-                ? Status.ROLLBACK_FAILED : preflightFailed ? Status.PREFLIGHT_FAILED : Status.WRITE_FAILED;
+        // Independent audit failures must not hide a subsequent mutation or rollback failure.
+        TableResult primary = results.values().stream().filter(r -> "FAILED".equals(r.status))
+                .max(Comparator.comparingInt(r -> r.failureCode == FailureCode.ROLLBACK_CONFLICT ? 3
+                        : "write".equals(r.failureStage) || "postflight".equals(r.failureStage) ? 2 : 1)).orElse(null);
+        FailureCode code = primary != null && primary.failureCode != FailureCode.NONE ? primary.failureCode
+                : failed ? fallback : FailureCode.NONE;
+        boolean mutationFailed = primary != null && ("write".equals(primary.failureStage) || "postflight".equals(primary.failureStage));
+        Status status = !failed ? code == FailureCode.NONE ? Status.SUCCESS : Status.PARTIAL_SUCCESS : code == FailureCode.ROLLBACK_CONFLICT
+                ? Status.ROLLBACK_FAILED : preflightFailed && !mutationFailed ? Status.PREFLIGHT_FAILED : Status.WRITE_FAILED;
         return new OperationOutcome(generation, operationId, status, code, !failed, summaries);
     }
 
