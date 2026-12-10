@@ -10,7 +10,7 @@ import time
 import zipfile
 from contextlib import contextmanager
 
-from core_input import DEFAULT_CORE, describe_core, sha256_file
+from core_input import DEFAULT_CORE, GAME, PROJECT, describe_core, sha256_file
 
 FIXTURES = None
 SELECTED = set()
@@ -26,8 +26,6 @@ TEST_NAMES = ["ReorderSelfTest", "ReflectSelfTest", "DlcOrderSelfTest", "Content
 NONINTERFERENCE_CASES = ["scan-no-init", "switch-lifecycle", "local-rollback", "foreign-add", "foreign-replace", "foreign-container", "foreign-cache",
                          "raw-rollback", "no-op", "startup-observe", "drift-report", "baseline-retry"]
 
-PROJECT = Path(__file__).resolve().parents[1]
-GAME = PROJECT.parents[2]
 SOURCE = PROJECT / "src/main/java/com/immortaladdon/orderguard"
 PURE_TESTS = ["ReorderSelfTest", "ReflectSelfTest", "DlcOrderSelfTest", "ContentSelfTest", "SortingMetadataHarness"]
 

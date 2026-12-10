@@ -24,8 +24,10 @@ public abstract class HudCacheMixin {
         DebuffClientStatus.show(view);
         var snapshot=view.snapshot();
         int[] order=DebuffPresentation.order(snapshot);
-        int length=snapshot.size()+snapshot.markCount();
-        DebuffPresentation.textures(snapshot);
+        var additions = MobHudAddons.icons();
+        int addonStart = snapshot.size() + snapshot.markCount();
+        int length = addonStart + additions.size();
+        DebuffPresentation.textures(snapshot, additions);
         if(active.length!=length){active=new int[length];levels=new int[length];levelText=new String[length];levelWidth=new int[length];}
         activeCount=0;
         // Refresh on every draw: correctness for same-tick local effects and resource/font reloads.
@@ -42,6 +44,17 @@ public abstract class HudCacheMixin {
         int marks=view.marks();
         for(int i=0;i<snapshot.markCount();i++)if((marks&(1<<i))!=0||mob.hasEffect(snapshot.markEffect(i))) {
             int icon=snapshot.size()+i;active[activeCount++]=icon;levels[icon]=0;levelText[icon]=null;levelWidth[icon]=0;
+        }
+        for (int i = 0; i < additions.size(); i++) {
+            var effect = mob.getEffect(additions.get(i).effect());
+            if (effect == null) continue;
+            int level = DebuffHud.displayLevel(effect.getAmplifier());
+            if (level == 0) continue;
+            int icon = addonStart + i;
+            active[activeCount++] = icon;
+            levels[icon] = level;
+            levelText[icon] = Integer.toString(level);
+            levelWidth[icon] = font.width(levelText[icon]);
         }
         }
         catch(RuntimeException unavailable){

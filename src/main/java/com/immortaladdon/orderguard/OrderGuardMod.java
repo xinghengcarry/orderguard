@@ -1,6 +1,8 @@
 package com.immortaladdon.orderguard;
 
 import com.immortaladdon.orderguard.command.OrderGuardCommand;
+import com.immortaladdon.orderguard.gameplay.GameplayNet;
+import com.immortaladdon.orderguard.gameplay.GameplayService;
 import com.immortaladdon.orderguard.net.LayoutSync;
 import com.immortaladdon.orderguard.report.TableResult;
 import com.mojang.logging.LogUtils;
@@ -13,6 +15,7 @@ import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.entity.player.PlayerNegotiationEvent;
 import net.minecraftforge.event.server.ServerAboutToStartEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -76,9 +79,12 @@ public final class OrderGuardMod {
 
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         modBus.addListener(this::commonSetup);
+        modBus.addListener(GameplayService::receive);
+        modBus.addListener(com.immortaladdon.orderguard.debuff.MobHudAddons::receive);
         modBus.addListener(this::loadComplete);
 
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::serverAboutToStart);
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, this::gameplayStarting);
         MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::serverStarted);
         MinecraftForge.EVENT_BUS.addListener(this::serverStopped);
         MinecraftForge.EVENT_BUS.addListener(this::playerNegotiating);
@@ -97,6 +103,7 @@ public final class OrderGuardMod {
             LayoutSync.register();
             com.immortaladdon.orderguard.debuff.DebuffNetwork.register();
             com.immortaladdon.orderguard.content.ContentNet.register();
+            GameplayNet.register();
             com.immortaladdon.orderguard.compat.CompatibilityMonitor.capture("commonSetup");
             normalizeLocalLayout("commonSetup", false);
         });
@@ -124,6 +131,10 @@ public final class OrderGuardMod {
         normalizeLocalLayout("serverStart");
         OrderGuard.sealServerLayout();
         LOG.info("[序衡] 服务端布局指纹 {}（客户端必须一致才能进服）", OrderGuard.label());
+    }
+
+    private void gameplayStarting(ServerStartingEvent event) {
+        GameplayService.start(event.getServer());
     }
 
     private void serverStarted(ServerStartedEvent event) {
@@ -168,6 +179,7 @@ public final class OrderGuardMod {
     }
 
     private void serverStopped(ServerStoppedEvent event) {
+        GameplayService.stop(event.getServer());
         com.immortaladdon.orderguard.debuff.DebuffSafety.stop(event.getServer());
         com.immortaladdon.orderguard.content.DcrAccess.serverStopped(event.getServer());
         OrderGuard.releaseServerLayout();
@@ -213,6 +225,8 @@ public final class OrderGuardMod {
             player.connection.disconnect(Component.literal(rejection));
             return;
         }
+        GameplayService.enforceInventory(player);
+        GameplayNet.sync(player);
         if (!config.enabled || !config.reorder) return;
         if (!player.getServer().isDedicatedServer()) {
             return;
@@ -251,16 +265,11 @@ public final class OrderGuardMod {
     }
 
     private void serverTick(TickEvent.ServerTickEvent event) {
-        if (event.phase != TickEvent.Phase.END) {
-            return;
-        }
+        if (event.phase != TickEvent.Phase.END) return;
+        var server = event.getServer();
+        int tick = server.getTickCount();
+        if (tick % 20 == 0) server.getPlayerList().getPlayers().forEach(GameplayService::enforceInventory);
         int interval = config.watchdogTicks;
-        if (interval <= 0 || event.getServer() == null) {
-            return;
-        }
-        if (event.getServer().getTickCount() % interval != 0) {
-            return;
-        }
-        OrderGuard.drifted();
+        if (interval > 0 && tick % interval == 0) OrderGuard.drifted();
     }
 }

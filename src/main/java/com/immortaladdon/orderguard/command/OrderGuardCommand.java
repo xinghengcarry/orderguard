@@ -2,6 +2,7 @@ package com.immortaladdon.orderguard.command;
 
 import com.immortaladdon.orderguard.OrderGuard;
 import com.immortaladdon.orderguard.OrderGuardMod;
+import com.immortaladdon.orderguard.gameplay.GameplayCommand;
 import com.immortaladdon.orderguard.report.OrderReport;
 import com.immortaladdon.orderguard.report.TableResult;
 import com.immortaladdon.orderguard.table.Tables;
@@ -29,6 +30,7 @@ public final class OrderGuardCommand {
 
     public static void register(RegisterCommandsEvent event) {
         event.getDispatcher().register(Commands.literal("orderguard")
+                .then(GameplayCommand.tree())
                 .then(Commands.literal("compat").requires(source -> source.hasPermission(2))
                         .executes(context -> compatibility(context.getSource(), 1))
                         .then(Commands.argument("page", IntegerArgumentType.integer(1))

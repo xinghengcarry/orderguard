@@ -1,4 +1,4 @@
-"""Rendering-only ports used by offline checks of the actual ClientHint lifecycle.
+"""Rendering and gameplay display ports for offline checks of the ClientHint lifecycle.
 
 Network events and Connection are supplied separately: the session checks use
 the actual Forge/Minecraft implementations; the standalone restore checks use
@@ -32,6 +32,7 @@ public final class ClientPacketListener {
         "net/minecraft/client/player/LocalPlayer.java": "package net.minecraft.client.player; public final class LocalPlayer { public void displayClientMessage(net.minecraft.network.chat.Component text,boolean bar){} }",
         "net/minecraft/client/gui/screens/Screen.java": "package net.minecraft.client.gui.screens; public class Screen {}",
         "net/minecraft/client/gui/screens/multiplayer/JoinMultiplayerScreen.java": "package net.minecraft.client.gui.screens.multiplayer; public final class JoinMultiplayerScreen extends net.minecraft.client.gui.screens.Screen {}",
+        "com/immortaladdon/orderguard/gameplay/GameplayClientState.java": "package com.immortaladdon.orderguard.gameplay; public final class GameplayClientState { public static void clear() {} }",
     }
     for name in ("TitleScreen", "DisconnectedScreen"):
         sources["net/minecraft/client/gui/screens/" + name + ".java"] = "package net.minecraft.client.gui.screens; public final class " + name + " extends Screen {}"

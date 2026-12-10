@@ -114,6 +114,7 @@ public final class ClientHint {
     private static void clearRemoteState() {
         OrderGuard.clearAdopt();
         com.immortaladdon.orderguard.content.ContentClientState.clear();
+        com.immortaladdon.orderguard.gameplay.GameplayClientState.clear();
     }
 
     public static void onJoin() {

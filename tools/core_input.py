@@ -11,7 +11,7 @@ import re
 import zipfile
 
 PROJECT = Path(__file__).resolve().parents[1]
-GAME = PROJECT.parents[2]
+GAME = PROJECT.parents[2] if len(PROJECT.parents) > 2 else PROJECT
 DEFAULT_CORE = GAME / "mods/immortal-公测V1.3-hotfix1.jar"
 
 

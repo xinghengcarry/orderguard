@@ -47,7 +47,8 @@ public final class DlcContentScreen extends OrderGuardScreen {
         UiRect w = window(); int left = w.x() + 12, panel = w.w() - 24;
         page = Math.max(0, Math.min(page, pages() - 1));
         button(left, w.y() + 36, 82, "职业／天赋排序", this::onClose);
-        button(left + 88, w.y() + 36, 76, "内容开关", () -> {}).active = false;
+        button(left + 88, w.y() + 36, 76, "职业", () -> {}).active = false;
+        button(left + 170, w.y() + 36, 60, "玩法", () -> minecraft.setScreen(new DlcGameplayScreen(this, parent)));
         boolean writable = ContentClientState.loaded && ContentClientState.editable && ContentClientState.available && !pending && minecraft.level != null;
         for (int row = 0; row < rows && page * rows + row < groups.size(); row++) {
             DlcGroup group = groups.get(page * rows + row);

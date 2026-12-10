@@ -16,9 +16,9 @@ PORTS = {
     "net/minecraft/network/chat/Component": "public record Component(String value){public static Component literal(String s){return new Component(s);}}",
     "net/minecraft/network/Connection": "public class Connection {public boolean connected=true;public Object listener;public String reason;public boolean isConnected(){return connected;}public Object getPacketListener(){return listener;}public void disconnect(net.minecraft.network.chat.Component c){reason=c.value();connected=false;review.Probe.events.add(\"disconnect\");}}",
     "net/minecraft/server/network/ServerLoginPacketListenerImpl": "public class ServerLoginPacketListenerImpl {public final net.minecraft.network.Connection connection;public ServerLoginPacketListenerImpl(net.minecraft.network.Connection c){connection=c;}public void disconnect(net.minecraft.network.chat.Component c){review.Probe.events.add(\"login-reason\");connection.disconnect(c);}}",
-    "net/minecraft/server/MinecraftServer": "public class MinecraftServer {public boolean dedicated=true;public boolean isDedicatedServer(){return dedicated;}public int getTickCount(){return 20;}}",
+    "net/minecraft/server/MinecraftServer": "public class MinecraftServer {public boolean dedicated=true;public boolean isDedicatedServer(){return dedicated;}public int getTickCount(){return 20;}public PlayerList getPlayerList(){return new PlayerList();}public static class PlayerList{public java.util.List<net.minecraft.server.level.ServerPlayer> getPlayers(){return java.util.List.of();}}}",
     "net/minecraft/server/level/ServerPlayer": "public class ServerPlayer {public final Link connection=new Link();public net.minecraft.server.MinecraftServer server;public ServerPlayer(net.minecraft.server.MinecraftServer s){server=s;}public net.minecraft.server.MinecraftServer getServer(){return server;}public Profile getGameProfile(){return new Profile();}public void sendSystemMessage(net.minecraft.network.chat.Component c){}public static class Profile {public String getName(){return \"fixture\";}}public static class Link{public final net.minecraft.network.Connection connection=new net.minecraft.network.Connection();public void disconnect(net.minecraft.network.chat.Component c){connection.disconnect(c);}}}",
-    "net/minecraftforge/eventbus/api/EventPriority": "public enum EventPriority {LOWEST}",
+    "net/minecraftforge/eventbus/api/EventPriority": "public enum EventPriority {HIGHEST,LOWEST}",
     "net/minecraftforge/eventbus/api/IEventBus": "public class IEventBus {public <T> void addListener(java.util.function.Consumer<T> c){}public <T> void addListener(EventPriority p,java.util.function.Consumer<T> c){}}",
     "net/minecraftforge/common/MinecraftForge": "public class MinecraftForge {public static final net.minecraftforge.eventbus.api.IEventBus EVENT_BUS=new net.minecraftforge.eventbus.api.IEventBus();}",
     "net/minecraftforge/fml/common/Mod": "public @interface Mod {String value();}",
@@ -39,13 +39,22 @@ PORTS = {
     "com/immortaladdon/orderguard/net/LayoutSync": "public class LayoutSync {public static void register(){}public static String loginRejection(net.minecraft.network.Connection c){review.Probe.events.add(\"transport-preflight\");return review.Probe.transportIssue;}public static void negotiate(net.minecraftforge.event.entity.player.PlayerNegotiationEvent e){review.Probe.events.add(\"layout-negotiate\");}public static boolean remoteInstalled(net.minecraft.network.Connection c){return true;}}",
     "com/immortaladdon/orderguard/debuff/DebuffNetwork": "public class DebuffNetwork {public static void register(){}public static void negotiate(net.minecraftforge.event.entity.player.PlayerNegotiationEvent e){review.Probe.events.add(\"hud-negotiate\");if(review.Probe.hudDisconnect)e.getConnection().disconnect(net.minecraft.network.chat.Component.literal(\"HUD failed\"));}}",
     "com/immortaladdon/orderguard/debuff/DebuffSafety": "public class DebuffSafety {public static void validateLocal(){}public static void stop(net.minecraft.server.MinecraftServer s){}}",
+    "com/immortaladdon/orderguard/debuff/MobHudAddons": "public class MobHudAddons {public static void receive(net.minecraftforge.fml.event.lifecycle.InterModProcessEvent e){}}",
     "com/immortaladdon/orderguard/content/ContentNet": "public class ContentNet {public static void register(){}}",
+    "com/immortaladdon/orderguard/gameplay/GameplayNet": """public class GameplayNet {
+ public static void register(){} public static void sync(net.minecraft.server.level.ServerPlayer p){}
+}""",
+    "com/immortaladdon/orderguard/gameplay/GameplayService": """public class GameplayService {
+ public static void receive(net.minecraftforge.fml.event.lifecycle.InterModProcessEvent e){}
+ public static void start(net.minecraft.server.MinecraftServer s){} public static void stop(net.minecraft.server.MinecraftServer s){}
+ public static void enforceInventory(net.minecraft.server.level.ServerPlayer p){}
+}""",
     "com/immortaladdon/orderguard/content/DcrAccess": "public class DcrAccess {public static void serverStarting(net.minecraft.server.MinecraftServer s){}public static void serverStarted(net.minecraft.server.MinecraftServer s){review.Probe.events.add(\"dcr-started\");}public static void serverStopped(net.minecraft.server.MinecraftServer s){}public static Object state(){review.Probe.events.add(\"content-state\");if(review.Probe.readFailure)throw new IllegalStateException(\"fixture authority unavailable\");return new Object();}public static Query queries(net.minecraft.server.MinecraftServer s){return new Query();}public static class Query {public View read(){review.Probe.events.add(\"content-query\");return new View();}}public static class View{public Object state(){return DcrAccess.state();}}}",
     "com/immortaladdon/orderguard/content/ContentManagementCapabilities": "public class ContentManagementCapabilities {public static java.util.Map<String,String> validateDisabled(Object s){review.Probe.events.add(\"content-validate\");return review.Probe.contentIssue?java.util.Map.of(\"LEIYU\",\"unsupported callback fixture\"):java.util.Map.of();}}",
 }
-for event in ("ServerAboutToStartEvent", "ServerStartedEvent", "ServerStoppedEvent"):
+for event in ("ServerAboutToStartEvent", "ServerStartingEvent", "ServerStartedEvent", "ServerStoppedEvent"):
     PORTS["net/minecraftforge/event/server/" + event] = "public class " + event + " {private final net.minecraft.server.MinecraftServer s;public " + event + "(net.minecraft.server.MinecraftServer s){this.s=s;}public net.minecraft.server.MinecraftServer getServer(){return s;}}"
-for event in ("FMLCommonSetupEvent", "FMLLoadCompleteEvent"):
+for event in ("FMLCommonSetupEvent", "FMLLoadCompleteEvent", "InterModProcessEvent"):
     PORTS["net/minecraftforge/fml/event/lifecycle/" + event] = "public class " + event + " {public void enqueueWork(Runnable r){r.run();}}"
 PORTS["review/Probe"] = r'''public final class Probe {
  public static final java.util.List<String> events=new java.util.ArrayList<>();

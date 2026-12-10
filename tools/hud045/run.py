@@ -1,5 +1,6 @@
 """Production HUD recovery with isolated game/network/cache ownership ports; no game or world."""
 from pathlib import Path
+import argparse
 import os, json, subprocess, hashlib
 PROJECT = Path(__file__).resolve().parents[2]
 OUT = PROJECT / 'build/audit-checks/hud045'
@@ -88,17 +89,23 @@ public static java.util.List<net.minecraft.world.effect.MobEffect> marks=new jav
 }
 def sha(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 base=Path('D:/gradle-home/caches/forge_gradle/minecraft_user_repo/net/minecraftforge/forge/1.20.1-47.4.28_mapped_official_1.20.1/forge-1.20.1-47.4.28_mapped_official_1.20.1.jar')
-game=PROJECT.parents[2]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--instance', type=Path, help='Minecraft instance containing the version profile')
+game = parser.parse_args().instance
+if game is None:
+    game = PROJECT.parents[2] if len(PROJECT.parents) > 2 else PROJECT
+game = game.resolve()
 profile=json.loads((game/(game.name+'.json')).read_text('utf-8'))
 libraries=game.parents[1]/'libraries'
 jars=[libraries/e['downloads']['artifact']['path'] for e in profile['libraries'] if e.get('downloads',{}).get('artifact',{}).get('path')]
+jars.append(libraries/'net/minecraftforge/fmlcore/1.20.1-47.4.28/fmlcore-1.20.1-47.4.28.jar')
 jars=[p for p in jars if p.is_file()]
 classes=OUT/'classes';classes.mkdir(exist_ok=True)
 files=[]
 for name,text in PORTS.items():
     p=OUT/'ports'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,'utf-8');files.append(p)
 src=PROJECT/'src/main/java/com/immortaladdon/orderguard'
-production=[src/'debuff'/f'{name}.java' for name in ['DebuffContract','DebuffSnapshot','DebuffSafety','DebuffHud','HudAccess','DebuffClientStatus','DebuffPresentation']]
+production=[src/'debuff'/f'{name}.java' for name in ['DebuffContract','DebuffSnapshot','DebuffSafety','DebuffHud','HudAccess','DebuffClientStatus','DebuffPresentation','MobHudAddons']]
 production += [src/'core/CoreProfiles.java',src/'core/CoreNativeOrder.java']
 production += [src/'mixin/hud/HudCacheMixin.java']
 files += production+[PROJECT/'tools/hud045/RecoveryHarness.java']
