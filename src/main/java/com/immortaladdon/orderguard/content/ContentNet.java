@@ -74,7 +74,7 @@ public final class ContentNet {
                         for (ServerPlayer receiver : player.getServer().getPlayerList().getPlayers())
                             reply(receiver, outcome.view(), receiver == player ? outcome.message() : "");
                     } else reply(player, outcome.view(), outcome.message());
-                }, ContentManagementCapabilities::disabledReason);
+                }, ContentManagementCapabilities::disabledForMask);
                 service.change(new ContentChangeService.Actor(OrderGuardMod.config().enabled, permitted(player), loaded),
                         new ContentChangeService.Request(packet.profession, packet.kind, packet.enabled));
             } catch (RuntimeException preparationFailure) {

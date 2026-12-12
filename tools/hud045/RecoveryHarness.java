@@ -25,6 +25,33 @@ public final class RecoveryHarness {
  }
  static void retryNow()throws Exception {Field f=DebuffSafety.class.getDeclaredField("nextRetry");f.setAccessible(true);f.setLong(null,0);server.tick++;}
  static final class Cache extends com.immortaladdon.orderguard.mixin.hud.HudCacheMixin {}
+ static final class Preferences extends ArrayList<String> {
+  int probes;
+  public int indexOf(Object key){probes++;return super.indexOf(key);}
+ }
+ static void measure(DebuffSnapshot snapshot){
+  var config=com.immortaladdon.orderguard.OrderGuardMod.config();
+  var prefs=new Preferences();prefs.addAll(config.debuffDisplayOrder);config.debuffDisplayOrder=prefs;
+  for(int iteration=0;iteration<500;iteration++)DebuffPresentation.orderedSlots(snapshot);
+  DebuffPresentation.reset();prefs.probes=0;
+  long start=System.nanoTime();
+  for(int iteration=0;iteration<10000;iteration++)DebuffPresentation.orderedSlots(snapshot);
+  System.out.println("order10000 ns="+(System.nanoTime()-start)+" rankReads="+prefs.probes);
+  check(prefs.probes==2,"one sort for 10000 stable views");
+  var first=DebuffPresentation.orderedSlots(snapshot);
+  check(first.equals(List.of(1,0))&&first==DebuffPresentation.orderedSlots(snapshot),"reuses immutable display slots");
+  check(Arrays.equals(DebuffPresentation.order(snapshot),new int[]{1,0}),"menu still receives independent array");
+  reject(()->first.set(0,0),"shared order cannot be mutated");
+  Collections.reverse(prefs);check(DebuffPresentation.orderedSlots(snapshot).equals(List.of(0,1)),"in-place prefs update");
+  Collections.reverse(prefs);config.debuffDisplaySort=false;
+  check(DebuffPresentation.orderedSlots(snapshot).equals(List.of(0,1)),"disabled sort uses local ordinal");
+  config.debuffDisplaySort=true;var enabled=DebuffPresentation.orderedSlots(snapshot);
+  check(enabled.equals(List.of(1,0)),"sort enabled restores preference");
+  config.debuffGroupOrder=List.of("fixture");var grouped=DebuffPresentation.orderedSlots(snapshot);
+  check(grouped!=enabled,"group changes invalidate order");DebuffPresentation.reset();
+  check(grouped!=DebuffPresentation.orderedSlots(snapshot),"reload invalidates order");
+  check(DebuffPresentation.orderedSlots(snapshot)!=DebuffPresentation.orderedSlots(DebuffSnapshot.capture()),"fresh connection snapshot invalidates order");
+ }
  static int[] render(Cache cache,Mob mob)throws Exception {
   Class<?> cls=cache.getClass().getSuperclass();
   for(String name:List.of("active","levels","levelWidth")){Field f=cls.getDeclaredField(name);f.setAccessible(true);if(f.get(cache)==null)f.set(cache,new int[0]);}
@@ -37,6 +64,7 @@ public final class RecoveryHarness {
  public static void main(String[] args)throws Exception {
   DebuffType a=type("A","fixture:a",0),b=type("B","fixture:b",1);DebuffType.current=new DebuffType[]{a,b};
   check(DebuffSafety.start(server),"server starts with validated dictionary");var sealed=DebuffSafety.server();generation=sealed.generation();DebuffSnapshot snapshot=sealed.snapshot();session(snapshot,0);
+  measure(snapshot);
   check(DebuffHud.displayLevel(Integer.MAX_VALUE)==Integer.MAX_VALUE,"MAX amplifier saturates");
   check(DebuffHud.displayLevel(-1)==0&&DebuffHud.displayLevel(Integer.MIN_VALUE)==0,"signed negative amplifier has no positive level");
   Mob mob=new Mob();mob.world.isClientSide=true;mob.tag=packet(snapshot,0,7,1);
@@ -85,6 +113,19 @@ public final class RecoveryHarness {
   Mob producer=new Mob();producer.server=DebuffSafety.server().owner();producer.effects.put(a2.effect(),new MobEffectInstance(Integer.MAX_VALUE));
   DebuffHud.sync(producer,null);check(producer.tag.contains("OGHeartbeat",Tag.TAG_LONG),"actual producer publishes heartbeat with authoritative entity state");
   check(producer.tag.getIntArray("OGLevels")[0]==Integer.MAX_VALUE,"actual producer saturates MAX amplifier without aborting entity sampling");
+  var extra=net.minecraftforge.registries.ForgeRegistries.add("runes_ascension:fixture");
+  var register=MobHudAddons.class.getDeclaredMethod("register",String.class,Object.class);register.setAccessible(true);
+  register.invoke(null,"runes_ascension",Map.of("icons",Map.of(extra,new net.minecraft.resources.ResourceLocation("fixture:missing")),"bind",(Runnable)()->{}));
+  HudMarks.marks.add(net.minecraftforge.registries.ForgeRegistries.add("fixture:mark"));
+  var marked=DebuffSnapshot.capture();session(marked,0);mob.tag=packet(marked,0,5,11);mob.tag.putInt("Marks",1);
+  mob.effects.put(extra,new MobEffectInstance(4));
+  check(Arrays.equals(render(cache,mob),new int[]{1,0,3,4}),"marks and addon follow all dictionary slots");
+  var icons=com.immortaladdon.orderguard.mixin.hud.HudTexturesAccessor.orderguard$textures();
+  check(icons[3].equals(HudMarks.texture(0))&&icons[4].getPath().endsWith("unknown_server.png"),"mark texture retained and missing addon texture uses placeholder");
+  Field levels=cache.getClass().getSuperclass().getDeclaredField("levels");levels.setAccessible(true);
+  check(((int[])levels.get(cache))[4]==5,"addon amplifier stays separate");
+  mob.effects.put(extra,new MobEffectInstance(8));render(cache,mob);
+  check(((int[])levels.get(cache))[4]==9,"same-frame level changes not cached");
   System.out.println("HUD RECOVERY PASS "+checks);
  }
 }

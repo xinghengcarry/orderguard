@@ -7,7 +7,7 @@ import io.netty.buffer.Unpooled;
 public final class HudContractHarness {
     static int checks;
     public static void main(String[] args) {
-        for(int count:new int[]{26,32,33,64,65,128,256,1024}) {
+        for(int count:new int[]{26,31,32,33,63,64,65,128,256,1024}) {
             List<DebuffContract.Entry> entries=new ArrayList<>();
             for(int i=0;i<count;i++)entries.add(new DebuffContract.Entry("fixture:type_"+String.format(Locale.ROOT,"%04d",i),true,false,256));
             var contract=new DebuffContract(entries);

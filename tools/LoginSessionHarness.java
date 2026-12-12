@@ -37,6 +37,7 @@ public final class LoginSessionHarness {
             if (Arrays.asList(args).contains("--combined-hud")) {
                 types.add(Class.forName("com.immortaladdon.orderguard.debuff.DebuffNetwork"));
                 types.add(Class.forName("com.immortaladdon.orderguard.debuff.DebuffContract"));
+                types.add(Class.forName("com.immortaladdon.orderguard.debuff.DebuffSnapshot"));
             }
             for (Class<?> type : types) {
                 java.nio.file.Path actual = java.nio.file.Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();

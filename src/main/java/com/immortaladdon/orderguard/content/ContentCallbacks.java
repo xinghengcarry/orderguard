@@ -39,7 +39,7 @@ public final class ContentCallbacks {
         String sourceClass = listener.getClass().getName();
         String owner = ContentOwners.callbackOwner(sourceClass);
         if (owner == null) return listener;
-        ContentRuntimeCapabilities.unsupported(owner, "DLC 回调返回类型无法安全包装：" + sourceClass);
+        ContentRuntimeCapabilities.unsupportedCallback(owner,sourceClass,"DLC 回调返回类型无法安全包装：");
         return listener;
     }
     /** Only selected for a private holder whose complete registry dispatch/registration contract
@@ -66,7 +66,7 @@ public final class ContentCallbacks {
         Set<Class<?>> interfaces = new LinkedHashSet<>();
         for (Class<?> type = listener.getClass(); type != null; type = type.getSuperclass()) interfaces.addAll(List.of(type.getInterfaces()));
         if (interfaces.isEmpty()) {
-            ContentRuntimeCapabilities.unsupported(owner, "DLC 回调没有可包装接口：" + sourceClass);
+            ContentRuntimeCapabilities.unsupportedCallback(owner,sourceClass,"DLC 回调没有可包装接口：");
             if (!guardedDispatch) rejectDisabled(owner, sourceClass, states);
             return listener;
         }
@@ -86,7 +86,7 @@ public final class ContentCallbacks {
             try { return method.invoke(listener, args); }
             catch (InvocationTargetException failure) { throw failure.getCause(); }
         }); } catch (RuntimeException | LinkageError unsupported) {
-            ContentRuntimeCapabilities.unsupported(owner, "DLC 回调接口无法包装：" + sourceClass);
+            ContentRuntimeCapabilities.unsupportedCallback(owner,sourceClass,"DLC 回调接口无法包装：");
             if (!guardedDispatch) rejectDisabled(owner, sourceClass, states);
             return listener;
         }

@@ -74,6 +74,7 @@ public final class MinecraftServer {
             "com/immortaladdon/orderguard/compat/ContentAdapterPlugin.java": """package com.immortaladdon.orderguard.compat;
 public final class ContentAdapterPlugin { public static String fault;
 public static java.util.Optional<String> disabledReason(String profession){return java.util.Optional.ofNullable(fault);}
+public static java.util.Optional<String> disabledReason(String profession, int mask){return java.util.Optional.ofNullable(fault);}
 public static java.util.Map<String,String> unsupportedAdapters(){return fault==null?java.util.Map.of():java.util.Map.of("fixture",fault);}}
 """,
             "net/minecraft/server/level/ServerPlayer.java": "package net.minecraft.server.level; public final class ServerPlayer {}",

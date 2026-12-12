@@ -15,7 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--java-home', type=Path, default=Path('D:/java17'))
     parser.add_argument('--client-source', type=Path, default=PROJECT/'src/main/java/com/immortaladdon/orderguard/client/ClientHint.java')
-    parser.add_argument('--release-fixture', type=Path, help='Execute an explicitly reverse-mapped release ClientHint class')
+    parser.add_argument('--release-fixture', type=Path, help='Execute a release ClientHint class with official or SRG Minecraft names')
     parser.add_argument('--output-dir', type=Path, default=PROJECT/'build/client-restore-checks')
     parser.add_argument('--summary', type=Path)
     args = parser.parse_args()

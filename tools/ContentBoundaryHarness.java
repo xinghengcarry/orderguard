@@ -184,6 +184,16 @@ public final class ContentBoundaryHarness {
         outcome=recovery.change(admin,new ContentChangeService.Request("LEIYU",ContentCategory.TALENT,true));
         check(outcome.success() && writes.get()==2,"last disabled category can be enabled despite missing adapter");
         check(!ContentManagementCapabilities.validateDisabled(ContentState.parse("P:FANREN_CULTIVATOR")).isEmpty(),"persisted disable plus missing callback identifies unsafe world");
+        check(ContentManagementCapabilities.validateDisabled(ContentState.parse("C:LEIYU:TALENT\nC:FANREN_CULTIVATOR:TALENT")).isEmpty(),"event-only fault leaves both talent controls usable");
+        check(ContentManagementCapabilities.validateDisabled(ContentState.parse("C:FANREN_CULTIVATOR:EVENT")).containsKey("FANREN_CULTIVATOR"),"failed event cannot be promised disabled");
+        var fanren=new ContentChangeService.Actor(true,true,Set.of("FANREN_CULTIVATOR"));
+        var scoped=new ContentChangeService(()->view,(owner,category,enabled)->{
+            if(category!=ContentCategory.TALENT)throw new AssertionError("unavailable category written");
+            String body="C:FANREN_CULTIVATOR:TALENT";
+            return new ContentStatePort.View(body,ContentState.parse(body),true,"RESOLVED","fixture",1,1);
+        },ignored->{},ContentManagementCapabilities::disabledForMask);
+        check(scoped.change(fanren,new ContentChangeService.Request("FANREN_CULTIVATOR",ContentCategory.TALENT,false)).success(),"unrelated category may be disabled");
+        check(!scoped.change(fanren,new ContentChangeService.Request("FANREN_CULTIVATOR",ContentCategory.EVENT,false)).success(),"unsupported event rejected before mutation");
         check(ContentManagementCapabilities.validateDisabled(ContentState.parse("")).isEmpty(),"enabled content not blocked by unrelated unsupported adapter");
     }
     public static final class GoodSpec {public Profession handle(){return Profession.LEIYU;}}
@@ -192,9 +202,12 @@ public final class ContentBoundaryHarness {
     private static void handles() {
         MinecraftServer server=start(7);
         check(!ContentGate.professionSpec(new GoodSpec(),ContentCategory.EVENT),"known handle obeys persisted event disable");
-        check(!ContentGate.professionSpec(new BadSpec(),ContentCategory.EVENT),"unknown handle cannot reopen disabled content or throw");
         check(!ContentGate.professionSpec(new ThrowSpec(),ContentCategory.EVENT),"throwing handle conservatively denies affected action");
-        check(ContentRuntimeCapabilities.disabledReason("LEIYU").isPresent(),"handle fault surfaced before next management mutation");
+        check(ContentRuntimeCapabilities.disabledReason("LEIYU").isEmpty(),"single handle fault does not disable unrelated management");
+        check(!ContentRuntimeCapabilities.unsupportedAdapters().containsKey("*"),"no global issue from a single invocation");
+        check(!ContentGate.professionSpec(new BadSpec(),ContentCategory.EVENT),"unknown handle cannot reopen disabled content or throw");
+        check(ContentRuntimeCapabilities.disabledReason("LEIYU").isPresent(),"missing method remains a global fault");
+        check(!ContentManagementCapabilities.validateDisabled(ContentState.parse("C:LEIYU:TALENT")).isEmpty(),"global shape fault blocks all outstanding categories");
         DcrAccess.serverStopped(server);
     }
     private static void check(boolean condition,String message){checks++;if(!condition)throw new AssertionError(message);}

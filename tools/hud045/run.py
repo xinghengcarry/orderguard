@@ -2,10 +2,12 @@
 from pathlib import Path
 import argparse
 import os, json, subprocess, hashlib
+from effect_ports import EFFECT_PORTS
 PROJECT = Path(__file__).resolve().parents[2]
-OUT = PROJECT / 'build/audit-checks/hud045'
+OUT = PROJECT / 'build/audit-checks' / os.environ.get('HUD_RUN', 'hud052')
 OUT.mkdir(parents=True, exist_ok=True)
 PORTS = {
+**EFFECT_PORTS,
 'com/immortaladdon/orderguard/OrderGuardMod.java': '''package com.immortaladdon.orderguard;
 public class OrderGuardMod {public static final org.slf4j.Logger LOG=com.mojang.logging.LogUtils.getLogger();public static final OrderGuardConfig CONFIG=new OrderGuardConfig();public static OrderGuardConfig config(){return CONFIG;}}
 ''',
@@ -19,7 +21,7 @@ public static com.tearhpi.immortal.effect.DebuffType[] orderguard$types(){return
 ''',
 'net/minecraft/client/Minecraft.java': '''package net.minecraft.client;public class Minecraft {private static final Minecraft INSTANCE=new Minecraft();public static Minecraft getInstance(){return INSTANCE;}
 public static class Player {public final java.util.List<String> messages=new java.util.ArrayList<>();public void displayClientMessage(net.minecraft.network.chat.Component message,boolean actionbar){messages.add(message.getString());}}
-public static class Resources {public java.util.Optional<Object> getResource(net.minecraft.resources.ResourceLocation location){return java.util.Optional.of(location);}}
+public static class Resources {public java.util.Optional<Object> getResource(net.minecraft.resources.ResourceLocation location){return location.getPath().contains("missing")?java.util.Optional.empty():java.util.Optional.of(location);}}
 public final Player player=new Player();private final Resources resources=new Resources();public Resources getResourceManager(){return resources;}}
 ''',
 'net/minecraft/client/gui/Font.java': '''package net.minecraft.client.gui;public class Font {public int width(String text){return text.length()*6;}}
@@ -60,25 +62,7 @@ public class Mob implements com.immortaladdon.orderguard.debuff.HudAccess {
 public class SynchedEntityData {private final net.minecraft.world.entity.Mob owner;public SynchedEntityData(net.minecraft.world.entity.Mob owner){this.owner=owner;}
  @SuppressWarnings("unchecked") public <T>T get(EntityDataAccessor<T> key){return (T)owner.tag;}public <T>void set(EntityDataAccessor<T> key,T value){owner.tag=(net.minecraft.nbt.CompoundTag)value;}}
 ''',
-'net/minecraft/world/effect/MobEffect.java': '''package net.minecraft.world.effect;public class MobEffect {public final String id;public MobEffect(String id){this.id=id;}}
-''',
 'net/minecraft/world/effect/MobEffectInstance.java': '''package net.minecraft.world.effect;public class MobEffectInstance {private int amplifier;public MobEffectInstance(int amplifier){this.amplifier=amplifier;}public int getAmplifier(){return amplifier;}}
-''',
-'net/minecraftforge/registries/ForgeRegistries.java': '''package net.minecraftforge.registries;
-public class ForgeRegistries {public static final Effects MOB_EFFECTS=new Effects();public static class Effects {
- private final java.util.Map<String,net.minecraft.world.effect.MobEffect> data=new java.util.HashMap<>();
- public net.minecraft.resources.ResourceLocation getKey(net.minecraft.world.effect.MobEffect e){return e==null?null:new net.minecraft.resources.ResourceLocation(e.id);}
- public net.minecraft.world.effect.MobEffect getValue(net.minecraft.resources.ResourceLocation key){return data.get(key.toString());}
- public net.minecraft.world.effect.MobEffect add(String id){return data.computeIfAbsent(id,net.minecraft.world.effect.MobEffect::new);}}}
-''',
-'com/tearhpi/immortal/effect/DebuffType.java': '''package com.tearhpi.immortal.effect;
-public class DebuffType {public static DebuffType[] current;public static DebuffType FROZEN;public int ordinal;private final String name;private final net.minecraft.world.effect.MobEffect effect;
- public DebuffType(String name,String id,int ordinal){this.name=name;this.ordinal=ordinal;effect=net.minecraftforge.registries.ForgeRegistries.MOB_EFFECTS.add(id);}
- public static DebuffType[] values(){return current.clone();}public int ordinal(){return ordinal;}public String name(){return name;}
- public net.minecraft.world.effect.MobEffect effect(){return effect;}public boolean isLeveled(){return true;}public boolean isPowerful(){return false;}public int maxLevel(){return 255;}}
-''',
-'com/tearhpi/immortal/effect/HudMarks.java': '''package com.tearhpi.immortal.effect;public class HudMarks {
-public static java.util.List<net.minecraft.world.effect.MobEffect> marks=new java.util.ArrayList<>();public static int count(){return marks.size();}public static net.minecraft.world.effect.MobEffect effect(int i){return marks.get(i);}public static net.minecraft.resources.ResourceLocation texture(int i){return new net.minecraft.resources.ResourceLocation("fixture","mark"+i);}}
 ''',
 'com/tearhpi/immortal/difficulty/MutationChallenges.java': '''package com.tearhpi.immortal.difficulty;public class MutationChallenges {public static boolean earthAura(net.minecraft.world.entity.Mob m){return false;}}
 ''',
@@ -105,9 +89,9 @@ files=[]
 for name,text in PORTS.items():
     p=OUT/'ports'/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text,'utf-8');files.append(p)
 src=PROJECT/'src/main/java/com/immortaladdon/orderguard'
-production=[src/'debuff'/f'{name}.java' for name in ['DebuffContract','DebuffSnapshot','DebuffSafety','DebuffHud','HudAccess','DebuffClientStatus','DebuffPresentation','MobHudAddons']]
+production=[src/'debuff'/f'{name}.java' for name in ['DebuffContract','DebuffSnapshot','DebuffSafety','DebuffHud','HudAccess','DebuffClientStatus','DebuffPresentation']]
 production += [src/'core/CoreProfiles.java',src/'core/CoreNativeOrder.java']
-production += [src/'mixin/hud/HudCacheMixin.java']
+production += [src/'mixin/hud/HudCacheMixin.java',src/'debuff/MobHudAddons.java']
 files += production+[PROJECT/'tools/hud045/RecoveryHarness.java']
 cp=os.pathsep.join(map(str,[classes,base,*jars]))
 params=['-encoding','UTF-8','-proc:none','-cp',cp,'-d',str(classes),*map(str,files)]

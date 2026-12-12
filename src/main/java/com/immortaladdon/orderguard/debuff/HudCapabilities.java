@@ -43,7 +43,7 @@ public final class HudCapabilities implements Opcodes {
         }
         method(marks,"count","()I",true);
         method(marks,"effect","(I)Lnet/minecraft/world/effect/MobEffect;",true);
-        method(marks,"texture","(I)Lnet/minecraft/resources/ResourceLocation;",true);
+        if(client)method(marks,"texture","(I)Lnet/minecraft/resources/ResourceLocation;",true);
         method(types,"values","()[Lcom/tearhpi/immortal/effect/DebuffType;",true);
         method(types,"effect","()Lnet/minecraft/world/effect/MobEffect;",false);
         method(types,"isLeveled","()Z",false);method(types,"isPowerful","()Z",false);method(types,"maxLevel","()I",false);

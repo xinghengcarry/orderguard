@@ -25,13 +25,13 @@ public final class DebuffNetwork {
     private static final AttributeKey<Descriptor> RECEIVED=AttributeKey.valueOf("orderguard:debuff-received");
     private static final AttributeKey<Boolean> RETIRED=AttributeKey.valueOf("orderguard:debuff-retired");
     private static final AttributeKey<Descriptor> EXPECTED=AttributeKey.valueOf("orderguard:debuff-expected");
-    private static final AttributeKey<Descriptor> ACCEPTED=AttributeKey.valueOf("orderguard:debuff-accepted");
     private static final AttributeKey<Long> LAST_REQUEST=AttributeKey.valueOf("orderguard:debuff-last-request");
     private static SimpleChannel channel;
     private static volatile Connection activeClient;
     private static volatile Client client;
     private static volatile long nextClientBind,nextRequest,nextLog;
     private static volatile String serverIssue,localIssue,descriptorIssue;
+    private static volatile Runnable retry;
     public record Client(Connection connection,UUID token,UUID generation,DebuffSnapshot snapshot,long revision){}
     private static final class Pending {
         final UUID token=UUID.randomUUID();final CompletableFuture<Void> done=new CompletableFuture<>();
@@ -46,7 +46,6 @@ public final class DebuffNetwork {
         final UUID token,generation;final long revision;final DebuffContract contract;final List<String> marks;
         Descriptor(UUID token,UUID generation,DebuffContract contract,List<String> marks){this(token,generation,0,contract,marks);}
         Descriptor(UUID token,UUID generation,long revision,DebuffContract contract,List<String> marks){this.token=token;this.generation=generation;this.revision=revision;this.contract=contract;this.marks=List.copyOf(marks);}
-        static Descriptor create(){var s=DebuffSafety.server();return descriptor(s,new UUID(0,0));}
         static void encode(Descriptor d,FriendlyByteBuf b){
             b.writeUUID(d.token);b.writeUUID(d.generation);b.writeLong(d.revision);b.writeUtf(d.contract.digest(),64);b.writeVarInt(d.contract.entries().size());
             for(var e:d.contract.entries()){b.writeUtf(e.id(),DebuffContract.MAX_ID);b.writeBoolean(e.leveled());b.writeBoolean(e.powerful());b.writeVarInt(e.maxLevel());}
@@ -130,12 +129,11 @@ public final class DebuffNetwork {
             nextClientBind=System.nanoTime()+50_000_000L;
             try {
                 current.snapshot.assertCurrent();
-                DebuffSnapshot rebound=current.snapshot;localIssue=null;
-                if(client==current)client=current=new Client(current.connection,current.token,current.generation,rebound,current.revision);
+                if(client==current)localIssue=null;
             }catch(RuntimeException error){
                 try {DebuffOrdinalRepair.prepare();DebuffSnapshot rebound=DebuffSnapshot.bind(current.snapshot.contract,current.snapshot.marks());
-                    if(client==current)client=current=new Client(current.connection,current.token,current.generation,rebound,current.revision);localIssue=null;
-                }catch(RuntimeException unavailable){localIssue=unavailable.toString();report("本地 HUD 字典等待恢复",unavailable);}
+                    if(client==current){client=current=new Client(current.connection,current.token,current.generation,rebound,current.revision);localIssue=null;}
+                }catch(RuntimeException unavailable){if(client==current)localIssue=unavailable.toString();report("本地 HUD 字典等待恢复",unavailable);}
             }
         }
         return current;
@@ -172,8 +170,8 @@ public final class DebuffNetwork {
         Integer index=connection.channel().attr(CLIENT_INDEX).setIfAbsent(offer.getAsInt());
         if(index!=null&&index!=offer.getAsInt()){reject(connection,"HUD offer 索引冲突");return;}
         Connection prior=activeClient;if(prior!=null&&prior!=connection)prior.channel().attr(RETIRED).set(true);
-        if(prior!=connection){activeClient=connection;client=null;serverIssue=null;localIssue=null;descriptorIssue=null;nextRequest=0;nextClientBind=0;DebuffHud.reset();
-            connection.channel().closeFuture().addListener(f->{if(activeClient==connection){activeClient=null;client=null;serverIssue=null;localIssue=null;descriptorIssue=null;nextRequest=0;DebuffHud.reset();}});}
+        if(prior!=connection){activeClient=connection;client=null;serverIssue=null;localIssue=null;descriptorIssue=null;retry=null;nextRequest=0;nextClientBind=0;DebuffHud.reset();
+            connection.channel().closeFuture().addListener(f->{if(activeClient==connection){activeClient=null;client=null;serverIssue=null;localIssue=null;descriptorIssue=null;retry=null;nextRequest=0;DebuffHud.reset();}});}
         channel.reply(new Hello(offer.nonce),context);
     }
     private static void receive(Descriptor d,Supplier<NetworkEvent.Context> supplier,boolean login){
@@ -186,25 +184,62 @@ public final class DebuffNetwork {
         if(old!=null&&(!old.generation.equals(d.generation)||old.revision>d.revision))return;
         if(old!=null&&old.revision==d.revision&&(!old.contract.digest().equals(d.contract.digest())||!old.marks.equals(d.marks))){
             descriptorIssue="同一 HUD revision 的字典冲突，等待权威重传";
-            report("拒绝同一 HUD revision 的字典冲突",new IllegalStateException(d.identity()));
+            report("拒绝同一 HUD revision 的字典冲突",new IllegalStateException(d.revision+" / "+d.contract.digest()));
             if(!login)requestDictionary();else reject(connection,"同一 HUD revision 字典冲突");return;
         }
+        if(login&&old!=null){
+            if(!old.token.equals(d.token)){reject(connection,"HUD 登录字典会话不匹配");return;}
+            if(old.revision==d.revision)return;
+        }
         connection.channel().attr(RECEIVED).set(d);
-        context.enqueueWork(()->{
-            if(activeClient!=connection||!connection.isConnected()||connection.channel().attr(RECEIVED).get()!=d)return;
-            try {
-                DebuffSnapshot snapshot=DebuffSnapshot.bind(d.contract,d.marks);
-                client=new Client(connection,d.token,d.generation,snapshot,d.revision);localIssue=null;descriptorIssue=null;nextClientBind=System.nanoTime()+50_000_000L;
-                Ack ack=new Ack(d.token,d.generation,d.ackDigest());
-                if(login)channel.reply(ack,context);else channel.sendToServer(new PlayAck(ack));
-            }catch(RuntimeException error){
-                descriptorIssue="HUD 字典尚不能唯一映射："+error.getMessage();
-                report("HUD 字典尚不能唯一映射",error);
-                if(login)reject(connection,"HUD 必需效果缺失或身份冲突，请同步双端 DLC："+error.getMessage());
-                // Play-time registration may still be in progress. Existing valid display is retained;
-                // entity reads request another descriptor, so this is not a permanent blank-HUD latch.
-            }
-        });
+        context.enqueueWork(()->bindDescriptor(d,context,login,false));
+    }
+    private static boolean current(Connection connection,Descriptor descriptor){
+        return activeClient==connection&&connection.isConnected()&&connection.channel().attr(RECEIVED).get()==descriptor;
+    }
+    private static void bindDescriptor(Descriptor descriptor,NetworkEvent.Context context,boolean login,boolean retrying){
+        Connection connection=context.getNetworkManager();
+        if(!current(connection,descriptor))return;
+        DebuffSnapshot snapshot;
+        try {
+            snapshot=DebuffSnapshot.bind(descriptor.contract,descriptor.marks);
+        }catch(RuntimeException error){
+            if(!current(connection,descriptor))return;
+            String phase=login?(retrying?"登录复核":"登录初读"):"游戏中更新";
+            descriptorIssue="HUD 字典"+phase+"失败："+error.getMessage();
+            if(login){
+                OrderGuardMod.LOG.warn("[序衡] {} protocol={} revision={} digest={} detail={}",descriptorIssue,
+                        DebuffContract.PROTOCOL,descriptor.revision,descriptor.contract.digest(),
+                        error instanceof DebuffSnapshot.MissingEffects missing?missing.details:error.toString());
+                if(!retrying&&error instanceof DebuffSnapshot.MissingEffects missing&&missing.mayRecover(DebuffSafety.loaded())){
+                    retry=()->bindDescriptor(descriptor,context,true,true);
+                }else reject(connection,descriptorIssue);
+            }else report("HUD 字典更新失败",error);
+            return;
+        }
+        if(!current(connection,descriptor))return;
+        try {
+            Ack ack=new Ack(descriptor.token,descriptor.generation,descriptor.ackDigest());
+            if(login)channel.reply(ack,context);else channel.sendToServer(new PlayAck(ack));
+        }catch(RuntimeException error){
+            if(!current(connection,descriptor))return;
+            descriptorIssue="HUD 字典已匹配，但确认发送失败，请重新连接";
+            if(login){
+                OrderGuardMod.LOG.warn("[序衡] HUD 登录 ACK 发送失败 revision={} digest={}",descriptor.revision,descriptor.contract.digest(),error);
+                reject(connection,descriptorIssue);
+            }else report(descriptorIssue,error);
+            return;
+        }
+        if(!current(connection,descriptor))return;
+        client=new Client(connection,descriptor.token,descriptor.generation,snapshot,descriptor.revision);
+        localIssue=null;descriptorIssue=null;nextClientBind=System.nanoTime()+50_000_000L;
+        if(retrying)OrderGuardMod.LOG.info("[序衡] HUD 登录复核已补齐，revision={}，{} 项",descriptor.revision,snapshot.size());
+    }
+    public static void clientTick(){
+        Runnable pending=retry;
+        if(pending==null)return;
+        retry=null;
+        pending.run();
     }
     private static boolean matches(Ack a,Descriptor d){return d!=null&&a.token.equals(d.token)&&a.generation.equals(d.generation)&&a.digest.equals(d.ackDigest());}
     private static void acknowledge(Ack a,Supplier<NetworkEvent.Context> supplier){
@@ -216,7 +251,6 @@ public final class DebuffNetwork {
             try {var now=DebuffSafety.server();if(!now.generation().equals(a.generation)||now.revision()!=pending.descriptor.revision){
                 pending.descriptor=descriptor(now,pending.token);channel.reply(pending.descriptor,ctx);return;}}
             catch(RuntimeException error){reject(connection,"HUD 字典尚不能唯一恢复");pending.done.complete(null);return;}
-            connection.channel().attr(ACCEPTED).set(pending.descriptor);
             HandshakeHandler.<Ack>indexFirst((handler,msg,c)->{}).accept(a,supplier);
             pending.done.complete(null);OrderGuardMod.LOG.info("[序衡] HUD 字典 ACK 已验证：{}",a.digest);
         }
@@ -238,7 +272,7 @@ public final class DebuffNetwork {
     private static void playAck(PlayAck packet,Supplier<NetworkEvent.Context> supplier){
         var ctx=supplier.get();ctx.setPacketHandled(true);var c=ctx.getNetworkManager();
         Descriptor expected=c.channel().attr(EXPECTED).get();
-        if(matches(packet.ack,expected)){c.channel().attr(ACCEPTED).set(expected);c.channel().attr(EXPECTED).compareAndSet(expected,null);}
+        if(matches(packet.ack,expected))c.channel().attr(EXPECTED).compareAndSet(expected,null);
     }
     private static void requestDictionary(){
         Client current=client;if(current==null||!current.connection.isConnected()||System.nanoTime()<nextRequest)return;

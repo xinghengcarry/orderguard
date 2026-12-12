@@ -8,15 +8,19 @@ import java.util.UUID;
 public final class DebuffSafety {
     public record Sealed(MinecraftServer owner, UUID generation, DebuffSnapshot snapshot, long revision) {}
     private static volatile Sealed server;
+    private static volatile DebuffSnapshot loaded;
     private static volatile String failure;
     private static int checkedTick=Integer.MIN_VALUE;
     private static long nextRetry, nextLog;
     private DebuffSafety() {}
     public static void validateLocal() {
+        loaded=null;
         if(!HudAccess.class.isAssignableFrom(net.minecraft.world.entity.Mob.class))throw new IllegalStateException("Required HUD adapter was not applied");
         DebuffOrdinalRepair.prepare();
-        DebuffSnapshot.capture();
+        loaded=DebuffSnapshot.capture();
+        OrderGuardMod.LOG.info("[序衡] HUD loadComplete：{}，{}",loaded.contract.digest(),loaded.describe());
     }
+    static DebuffSnapshot loaded(){return loaded;}
     public static synchronized boolean start(MinecraftServer owner) {
         try {
             DebuffOrdinalRepair.prepare();
@@ -24,7 +28,7 @@ public final class DebuffSafety {
             if(!HudAccess.class.isAssignableFrom(net.minecraft.world.entity.Mob.class)) throw new IllegalStateException("HUD producer adapter missing");
             if(!DebuffNetwork.registered())throw new IllegalStateException("HUD login channel unavailable");
             server=new Sealed(owner,UUID.randomUUID(),snapshot,0); failure=null;checkedTick=Integer.MIN_VALUE;nextRetry=0;
-            OrderGuardMod.LOG.info("[序衡] HUD 安全字典封存：{} 项，{}",snapshot.size(),snapshot.contract.digest());
+            OrderGuardMod.LOG.info("[序衡] HUD 安全字典封存：{} 项，{}，{}",snapshot.size(),snapshot.contract.digest(),snapshot.describe());
             return true;
         }catch(RuntimeException error) {
             server=null; failure=error.toString();

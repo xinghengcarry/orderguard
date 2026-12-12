@@ -23,7 +23,7 @@ public abstract class HudCacheMixin {
         var view=DebuffHud.view(mob);
         DebuffClientStatus.show(view);
         var snapshot=view.snapshot();
-        int[] order=DebuffPresentation.order(snapshot);
+        var order=DebuffPresentation.orderedSlots(snapshot);
         var additions = MobHudAddons.icons();
         int addonStart = snapshot.size() + snapshot.markCount();
         int length = addonStart + additions.size();

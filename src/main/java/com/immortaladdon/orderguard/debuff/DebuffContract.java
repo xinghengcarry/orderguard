@@ -16,7 +16,7 @@ public record DebuffContract(List<Entry> entries, String digest) {
                 throw new IllegalArgumentException("Invalid debuff identity/semantics: " + id);
         }
     }
-    public DebuffContract(List<Entry> entries) { this(canonical(entries), ""); }
+    public DebuffContract(List<Entry> entries) { this(entries, ""); }
     public DebuffContract {
         entries = canonical(entries);
         StringBuilder text = new StringBuilder(PROTOCOL).append('\n');

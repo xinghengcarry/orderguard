@@ -1,6 +1,6 @@
-# HUD 0.4.5 恢复验证
+# HUD 0.5.2 恢复验证
 
-2026-12-06，Java 17；未启动游戏、创建快照、打开世界、改动正式 mods/config/saves、执行全局 Gradle 或 Git 操作。
+Java 17 离线验证。无需启动游戏或创建世界。下述参数中的实例和核心路径应替换为本机输入。
 
 ## 生产行为
 
@@ -14,19 +14,19 @@
 
 ## 工具与证据
 
-在工程根运行 `python tools/hud045/run.py`：40 项断言通过。
+在工程根运行 `python tools/hud045/run.py --instance "D:/path/to/instance"`，检查 57 项恢复、显示和排序行为。
 
 - 实际生产 `DebuffContract / DebuffSnapshot / DebuffSafety / DebuffHud / DebuffPresentation / DebuffClientStatus / HudCacheMixin` 独立 javac 并执行。
 - 包括正常层级、坏包保持和过期、本地效果、重传恢复、心跳新旧、旧 generation 隔离、对象重建、字典增长、revision 投影、缓存迁移失败不发布及恢复、重复身份拒绝、世界 stop/start，以及实际渲染回调排序和 actionbar 调用。
 - 游戏实体/效果所有权、UI 展示端口、网络和 ordinal/cache 迁移为显式隔离端口。这里不将端口模拟成功推导成实际缓存迁移或完整生命周期验收。
-- 结果：`build/audit-checks/hud045/summary.json`、`recovery.log`；生产输入 SHA-256 写入 summary。
+- 结果：`build/audit-checks/hud052/summary.json`、`recovery.log`；生产输入 SHA-256 写入 summary。
 
-先运行 `python tools/run_login_session_checks.py --combined-hud --output-dir build/audit-checks/layout-hud-interleaved`，再运行 `python tools/hud045/run_network.py`：PLAY 通道 33 项、契约 207 项断言通过。
+运行 `python tools/hud045/run_network.py --instance "D:/path/to/instance" --core "D:/path/to/core.jar" --release "build/libs/immortal-序衡.0.5.2.jar"`。该入口直接调用 `tools/run_login_session_checks.py --combined-hud`，省略 `--release` 可检查源码。
 
 - 实际生产 `DebuffNetwork / DebuffContract / LoginQueryOwnership`、实际 Forge SimpleChannel 编解码、NetworkInstance dispatcher、原生 custom payload packet、Context 与客户端工作队列。
 - 包括 descriptor 在队列前后安装、绑定失败状态、旧本地检查不能误清、重传成功、同 revision 冲突恢复、Status generation/revision 隔离、断线重连、旧连接迟到包和请求节流重置。
-- Snapshot 绑定采用可注入失败端口；客户端连接所有权/渲染是端口。真实 Snapshot/Safety/HUD/渲染回调由上述恢复工具覆盖。
-- 结果：`build/audit-checks/hud045-network/summary.json`、`network.log`、`contract.log`；保存生产输入、组合通道前置证据与绑定端口哈希。
+- 使用生产 `DebuffSnapshot.bind`，隔离效果注册表、枚举和客户端连接。覆盖未注册、注册后漏项、延迟补齐、失效任务和 ACK 发送失败。缺少必需映射时不得确认登录。
+- 结果：`build/audit-checks/hud052-network/summary.json`、`binding.log`、`login-sessions.log`、`network.log`、`contract.log`；固定包验收分别为 8、114、71、243 项。
 
 登录双通道互相交错、错误 Hello index / ACK index / token、close/reconnect 由 `tools/run_login_session_checks.py --combined-hud` 单独覆盖；两种 Forge 版本的结果以该工具实际 summary 为准。
 

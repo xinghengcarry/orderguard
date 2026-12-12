@@ -51,6 +51,7 @@ public final class SortMenuClient {
     /** 在 tick 末尾消费一次性兼容提示和快捷键，避免在覆盖层或界面切换中途打开菜单。 */
     private static void tick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        com.immortaladdon.orderguard.debuff.DebuffNetwork.clientTick();
         Minecraft minecraft = Minecraft.getInstance();
         boolean suitable = minecraft.getOverlay() == null && (minecraft.screen instanceof TitleScreen
                 || minecraft.screen == null && minecraft.player != null);

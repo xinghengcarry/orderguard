@@ -7,7 +7,9 @@ import net.minecraft.server.level.ServerPlayer;
 /** 获取、技能与扩展接口复用同一份世界开关；第三方描述对象只读 handle。 */
 public final class ContentGate {
     private ContentGate() { }
-    private record HandleAccess(Method method) { }
+    private record HandleAccess(Method method,java.util.concurrent.atomic.AtomicBoolean warned) {
+        HandleAccess(Method method){this(method,new java.util.concurrent.atomic.AtomicBoolean());}
+    }
     private static final ClassValue<HandleAccess> HANDLES = new ClassValue<>() {
         @Override protected HandleAccess computeValue(Class<?> type) {
             try {
@@ -29,11 +31,17 @@ public final class ContentGate {
     public static Object handle(Object spec) {
         if (spec == null) return null;
         if (spec instanceof Profession profession) return profession;
-        Method method = HANDLES.get(spec.getClass()).method();
+        HandleAccess access=HANDLES.get(spec.getClass());
+        Method method = access.method();
         if (method == null) return null;
         try { return method.invoke(spec); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
-            ContentRuntimeCapabilities.unsupported(null, "读取 DLC handle 失败：" + spec.getClass().getName());
+        catch (java.lang.reflect.InvocationTargetException failure) {
+            if(access.warned().compareAndSet(false,true))com.immortaladdon.orderguard.OrderGuardMod.LOG.warn(
+                    "[序衡] 本次 DLC 描述读取失败，按未知归属检查当前类别：{}",spec.getClass().getName(),failure.getCause());
+            return null;
+        }
+        catch (IllegalAccessException | RuntimeException | LinkageError failure) {
+            ContentRuntimeCapabilities.unsupported(null,"无法访问 DLC handle："+spec.getClass().getName());
             return null;
         }
     }

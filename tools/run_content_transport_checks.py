@@ -89,6 +89,7 @@ public final class DcrAccess{private static final java.util.Map<String,Integer> 
     stubs["com/immortaladdon/orderguard/content/ContentManagementCapabilities.java"] = """package com.immortaladdon.orderguard.content;
 public final class ContentManagementCapabilities {public static String fault;
 public static java.util.Optional<String> disabledReason(String p){return java.util.Optional.ofNullable(fault);}
+public static java.util.Optional<String> disabledForMask(String profession,int mask){return java.util.Optional.ofNullable(fault);}
 public static String statusMessage(){return fault==null?"":"adapter unavailable: "+fault;}}
 """
     try:

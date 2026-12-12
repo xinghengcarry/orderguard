@@ -13,17 +13,27 @@ public final class DebuffPresentation {
     private static DebuffSnapshot previous;
     private static List<MobHudAddons.Icon> previousAddons;
     private static Object resources;
+    private record Order(DebuffSnapshot snapshot,boolean enabled,List<String> display,List<String> groups,List<Integer> slots) {}
+    private static Order cached;
     private static final Map<DebuffType,ResourceLocation> originals=new IdentityHashMap<>();
     private DebuffPresentation(){}
     public static int[] order(DebuffSnapshot snapshot) {
+        return orderedSlots(snapshot).stream().mapToInt(Integer::intValue).toArray();
+    }
+    public static List<Integer> orderedSlots(DebuffSnapshot snapshot) {
         var config=OrderGuardMod.config();
+        var display=config.debuffDisplayOrder;
+        var groups=config.debuffGroupOrder;
+        if(cached!=null&&cached.snapshot==snapshot&&cached.enabled==config.debuffDisplaySort
+                &&cached.display.equals(display)&&cached.groups.equals(groups))return cached.slots;
         List<Integer> result=new ArrayList<>();for(int i=0;i<snapshot.size();i++)result.add(i);
         if(config.debuffDisplaySort) result.sort(Comparator
-                .comparingInt((Integer i)->rank(config.debuffDisplayOrder,snapshot.contract.entries().get(i).id()))
-                .thenComparingInt(i->rank(config.debuffGroupOrder,snapshot.contract.entries().get(i).id().split(":",2)[0]))
+                .comparingInt((Integer i)->rank(display,snapshot.contract.entries().get(i).id()))
+                .thenComparingInt(i->rank(groups,snapshot.contract.entries().get(i).id().split(":",2)[0]))
                 .thenComparing(i->snapshot.contract.entries().get(i).id()));
         else result.sort(Comparator.comparingInt(i->snapshot.type(i).ordinal()));
-        return result.stream().mapToInt(Integer::intValue).toArray();
+        cached=new Order(snapshot,config.debuffDisplaySort,List.copyOf(display),List.copyOf(groups),List.copyOf(result));
+        return cached.slots;
     }
     private static int rank(List<String> values,String id){int i=values.indexOf(id);return i<0?Integer.MAX_VALUE:i;}
     public static void textures(DebuffSnapshot snapshot, List<MobHudAddons.Icon> addons) {
@@ -53,5 +63,5 @@ public final class DebuffPresentation {
         }
         HudTexturesAccessor.orderguard$textures(next);published=next;previous=snapshot;previousAddons=addons;resources=manager;
     }
-    public static void reset(){previous=null;resources=null;}
+    public static void reset(){previous=null;resources=null;cached=null;}
 }

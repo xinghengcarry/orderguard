@@ -2,6 +2,7 @@ package com.immortaladdon.orderguard.compat;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import com.immortaladdon.orderguard.content.ContentCategory;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import org.objectweb.asm.tree.analysis.*;
@@ -16,6 +17,7 @@ public final class ContentAdapterPlugin implements IMixinConfigPlugin, Opcodes {
     private static final org.apache.logging.log4j.Logger LOG=org.apache.logging.log4j.LogManager.getLogger("OrderGuard/ContentAdapter");
     private static final Map<String,String> UNSUPPORTED=new ConcurrentHashMap<>();
     private static final Map<String,String> AFFECTED=new ConcurrentHashMap<>();
+    private static final Map<String,Integer> AFFECTED_MASKS=new ConcurrentHashMap<>();
     private static final Set<String> GUARDED_CALLBACKS=ConcurrentHashMap.newKeySet();
     private static final Set<String> VERIFIED_CALLBACKS=ConcurrentHashMap.newKeySet();
     private static final Set<String> DISPATCH_CALLBACKS=ConcurrentHashMap.newKeySet();
@@ -26,8 +28,12 @@ public final class ContentAdapterPlugin implements IMixinConfigPlugin, Opcodes {
         return Collections.unmodifiableMap(result);
     }
     public static Optional<String> disabledReason(String profession) {
+        return disabledReason(profession,ContentCategory.ALL.mask);
+    }
+    public static Optional<String> disabledReason(String profession,int disabledMask) {
         return UNSUPPORTED.entrySet().stream().filter(e->{String affected=AFFECTED.getOrDefault(e.getKey(),"*");
-            return affected.equals("*")||Arrays.asList(affected.split(",")).contains(profession);})
+            int mask=AFFECTED_MASKS.getOrDefault(e.getKey(),ContentCategory.ALL.mask);
+            return (mask&disabledMask)!=0&&(affected.equals("*")||Arrays.asList(affected.split(",")).contains(profession));})
             .sorted(Map.Entry.comparingByKey()).map(e->e.getKey()+": "+e.getValue()).findFirst();
     }
     public void onLoad(String pkg) {
@@ -90,7 +96,7 @@ public final class ContentAdapterPlugin implements IMixinConfigPlugin, Opcodes {
     }
     private static void unavailable(String target,String mixin,String reason) {
         String key=target+" <- "+mixin.substring(mixin.lastIndexOf('.')+1);
-        AFFECTED.put(key,affected(target));UNSUPPORTED.put(key,reason);
+        AFFECTED.put(key,affected(target));AFFECTED_MASKS.put(key,maskFor(mixin));UNSUPPORTED.put(key,reason);
         LOG.error("[OG-CONTENT-CAPABILITY] UNSUPPORTED {}: {}; managed changes for {} must report unavailable",key,reason,affected(target));
     }
     private static String affected(String target) {
@@ -104,6 +110,15 @@ public final class ContentAdapterPlugin implements IMixinConfigPlugin, Opcodes {
         if(target.contains(".taiji."))return "TAIJI";
         if(target.contains(".leiyu.")||target.contains(".thunderwalker."))return "THUNDERWALKER,LEIYU";
         return "*";
+    }
+    private static int maskFor(String mixin) {
+        return switch(mixin.substring(mixin.lastIndexOf('.')+1)) {
+            case "DuelistEventsMixin","FanrenSkillMixin","PioneerDeathMixin","PlagueSkillMixin","RedeemerEventsMixin" -> ContentCategory.EVENT.mask;
+            case "PlagueWandMixin","PlagueRewardMixin" -> ContentCategory.WEAPON.mask;
+            case "MachinaTeamTalentMixin" -> ContentCategory.TALENT.mask|ContentCategory.EVENT.mask;
+            case "PioneerPoolMixin","PlagueActionMixin","PlagueCardMixin","PlagueProgramMixin","PlagueStarterMixin" -> ContentCategory.EVENT.mask|ContentCategory.WEAPON.mask;
+            default -> ContentCategory.ALL.mask;
+        };
     }
     /** Pure inspection used by the production selector and isolated variant checks. Null is supported. */
     public static String unsupported(ClassNode target,ClassNode adapter) {

@@ -109,8 +109,10 @@ public final class DebuffHud {
             if(last!=null&&last.world==mob.level()&&generation.equals(last.generation)&&System.nanoTime()-last.sampled<=HOLD_NANOS) {
                 // Reproject the last valid entity state by stable ID when a dictionary grew/reordered.
                 int[] levels=new int[snapshot.size()];
-                for(int i=0;i<snapshot.size();i++)for(int j=0;j<last.view.snapshot.size();j++)
-                    if(snapshot.contract.entries().get(i).id().equals(last.view.snapshot.contract.entries().get(j).id())){levels[i]=last.view.levels[j];break;}
+                for(int i=0;i<snapshot.size();i++) {
+                    int previous=last.view.snapshot.stableIndex(snapshot.contract.entries().get(i).id());
+                    if(previous>=0)levels[i]=last.view.levels[previous];
+                }
                 int marks=0;for(int i=0;i<snapshot.markCount();i++)for(int j=0;j<last.view.snapshot.markCount();j++)
                     if(snapshot.marks().get(i).equals(last.view.snapshot.marks().get(j))&&(last.view.marks&(1<<j))!=0)marks|=1<<i;
                 return new View(snapshot,levels,marks,false,"实体同步恢复中，暂保留最近样本");

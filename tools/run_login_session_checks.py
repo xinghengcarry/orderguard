@@ -4,12 +4,14 @@ import argparse
 import json
 import hashlib
 import os
+import re
 import subprocess
 import sys
 
 from core_input import PROJECT, GAME, DEFAULT_CORE, describe_core, sha256_file
 from run_checks import named_release_fixture
 from login_client_ports import client_ports
+from hud045.effect_ports import EFFECT_PORTS
 
 
 def main():
@@ -18,12 +20,13 @@ def main():
     parser.add_argument("--gradle-home", type=Path, default=Path("D:/gradle-home"))
     parser.add_argument("--forge-version", choices=["47.4.23", "47.4.28"], default="47.4.28")
     parser.add_argument("--core", type=Path, default=DEFAULT_CORE)
+    parser.add_argument("--instance", type=Path, default=GAME, help="Minecraft instance containing its version profile")
     input_group = parser.add_mutually_exclusive_group()
     input_group.add_argument("--release", type=Path)
     input_group.add_argument("--draft-dir", type=Path, help="explicit Login classes directory before production integration")
     parser.add_argument("--output-dir", type=Path, default=PROJECT / "build/audit-checks/login-sessions")
     parser.add_argument("--summary", type=Path)
-    parser.add_argument("--combined-hud", action="store_true", help="Only new interleaved actual layout/HUD wire callbacks; isolate HUD dictionary ownership")
+    parser.add_argument("--combined-hud", action="store_true", help="Interleaved layout/HUD login, binding, PLAY recovery and wire contracts")
     args = parser.parse_args()
     out = args.output_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
     report = (args.summary or out / "summary.json").resolve()
@@ -35,8 +38,9 @@ def main():
     ]}
     try:
         result["core"] = describe_core(args.core)
-        libraries = GAME.parents[1] / "libraries"
-        version = json.loads((GAME / (GAME.name + ".json")).read_text(encoding="utf-8"))
+        instance = args.instance.resolve(strict=True)
+        libraries = instance.parents[1] / "libraries"
+        version = json.loads((instance / (instance.name + ".json")).read_text(encoding="utf-8"))
         jars = [libraries / entry["downloads"]["artifact"]["path"] for entry in version["libraries"]
                 if entry.get("downloads", {}).get("artifact", {}).get("path")]
         jars = [path for path in jars if path.is_file()]
@@ -73,7 +77,9 @@ def main():
             if args.draft_dir:
                 raise ValueError("Combined check requires current production source or a fixed release, without draft substitution")
             if not candidate:
-                source_files += [source / "debuff/DebuffNetwork.java", source / "debuff/DebuffContract.java"]
+                source_files += [source / "debuff/DebuffNetwork.java", source / "debuff/DebuffContract.java", source / "debuff/DebuffSnapshot.java"]
+            source_files.append(PROJECT / 'tools/hud045/BindingHarness.java')
+            source_files.extend([PROJECT/'tools/hud045/NetworkHarness.java',PROJECT/'tools/HudContractHarness.java'])
         if not candidate:
             for pattern in manifest["sessionRuntime"]:
                 if pattern == "client/ClientHint.java" and args.draft_dir:
@@ -86,7 +92,7 @@ def main():
             source_files += [net_source / Path(name).name for name in manifest["transport"]]
         result["sourceInputs"] = [{"path": str(path.resolve()), "sha256": sha256_file(path),
                                   "role": "production" if source in path.parents else "draft" if args.draft_dir and net_source.parent in path.parents else "tool"}
-                                 for path in sorted(set(source_files + [manifest_path, Path(__file__).resolve(), PROJECT / "tools/login_client_ports.py", PROJECT / "tools/core_input.py", PROJECT / "tools/run_checks.py"]))]
+                                 for path in sorted(set(source_files + [manifest_path, Path(__file__).resolve(), PROJECT / 'tools/hud045/effect_ports.py', PROJECT / "tools/login_client_ports.py", PROJECT / "tools/core_input.py", PROJECT / "tools/run_checks.py"]))]
         source_identity = hashlib.sha256(json.dumps(result["sourceInputs"], sort_keys=True).encode("utf-8")).hexdigest()[:16]
         classes = out / ("release-classes-" + result["releaseSha256"][:16] + "-" + source_identity if candidate else "source-classes-" + source_identity)
         stubs, fixture = out / "ports", out / "forge-fixture"
@@ -132,20 +138,13 @@ public final class OrderReport {
         files = []
         if args.combined_hud:
             result["scope"] = "ACTUAL_LAYOUT_AND_HUD_INTERLEAVED_FORGE_LOGIN_WIRE_CALLBACKS"
-            result["limitations"].append("HUD dictionary capture, binding and repair are explicit boundary ports; actual HUD Snapshot/Safety validated separately")
+            result["limitations"].append("Production HUD Snapshot.bind with isolated effect registry, enum, server lifecycle and ordinal repair")
             port_sources.update({
-                "debuff/DebuffSnapshot.java": '''package com.immortaladdon.orderguard.debuff;
-public final class DebuffSnapshot {
- public final DebuffContract contract;private final java.util.List<String> marks;
- public DebuffSnapshot(DebuffContract c,java.util.List<String> m){contract=c;marks=java.util.List.copyOf(m);}
- public java.util.List<String> marks(){return marks;}public void assertCurrent(){}
- public static DebuffSnapshot bind(DebuffContract c,java.util.List<String> m){return new DebuffSnapshot(c,m);}
-}''',
                 "debuff/DebuffSafety.java": '''package com.immortaladdon.orderguard.debuff;
 public final class DebuffSafety {
  public record Sealed(net.minecraft.server.MinecraftServer owner,java.util.UUID generation,DebuffSnapshot snapshot,long revision){}
- private static final Sealed STATE=new Sealed(null,java.util.UUID.randomUUID(),new DebuffSnapshot(new DebuffContract(java.util.List.of(new DebuffContract.Entry("fixture:poison",true,false,8))),java.util.List.of()),0);
- public static Sealed server(){return STATE;}
+ private static final Sealed STATE=new Sealed(null,java.util.UUID.randomUUID(),DebuffSnapshot.capture(),0);
+ public static Sealed server(){return STATE;} public static DebuffSnapshot loaded(){return STATE.snapshot();}
 }''',
                 "debuff/DebuffHud.java": "package com.immortaladdon.orderguard.debuff;public final class DebuffHud{public static void reset(){}}",
                 "debuff/DebuffOrdinalRepair.java": "package com.immortaladdon.orderguard.debuff;public final class DebuffOrdinalRepair{public static void prepare(){}}",
@@ -155,7 +154,10 @@ public final class CoreProfiles{public static String sha256(byte[] b){try{return
         for name, content in port_sources.items():
             file = stubs / "com/immortaladdon/orderguard" / name
             file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content, encoding="utf-8"); files.append(file)
-        for name, content in client_ports().items():
+        ports = client_ports()
+        if args.combined_hud:
+            ports.update(EFFECT_PORTS)
+        for name, content in ports.items():
             file = stubs / name
             file.parent.mkdir(parents=True, exist_ok=True); file.write_text(content, encoding="utf-8"); files.append(file)
         result["generatedPorts"] = [{"path": str(path), "sha256": sha256_file(path), "role": "isolated-boundary-port"} for path in files]
@@ -170,16 +172,27 @@ public final class CoreProfiles{public static String sha256(byte[] b){try{return
             Path(record["log"]).write_text(child.stdout + child.stderr, encoding="utf-8"); record["returncode"] = child.returncode
             if child.returncode:
                 print((child.stdout + child.stderr)[-8000:], file=sys.stderr); raise subprocess.CalledProcessError(child.returncode, command)
-            record.update(status="PASS", checks=sum(line.startswith("PASS ") for line in child.stdout.splitlines())); print("PASS", name, flush=True)
+            checks = sum(line.startswith("PASS ") for line in child.stdout.splitlines())
+            if name == 'contract':
+                summary = re.search(r'^HUD CONTRACT PASS: (\d+) assertions$', child.stdout, re.MULTILINE)
+                checks = int(summary.group(1)) if summary else 0
+            if name not in ('compile', 'event-preparation') and not checks:
+                raise ValueError(f'{name} produced no passing assertions')
+            record.update(status="PASS", checks=checks); print("PASS", name, flush=True)
 
         params = ["-encoding", "UTF-8", "-proc:none", "-cp", cp, "-d", classes, *files]
         argfile = out / "javac-args.txt"
         argfile.write_text("\n".join('"' + str(value).replace("\\", "/").replace('"', '\\"') + '"' for value in params), encoding="utf-8")
         run("compile", [args.java_home / "bin/javac.exe", "@" + str(argfile)])
         run("event-preparation", [args.java_home / "bin/java.exe", "-cp", cp, "LoginFixturePrepare", mapped, fixture])
+        if args.combined_hud:
+            run('binding', [args.java_home / 'bin/java.exe', '-cp', cp, 'com.immortaladdon.orderguard.debuff.BindingHarness'])
         run("login-sessions", [args.java_home / "bin/java.exe", "-cp", os.pathsep.join([str(fixture), cp]), "LoginSessionHarness",
                                *(["--expect-artifact", candidate] if candidate else []),
                                *(["--combined-hud"] if args.combined_hud else [])])
+        if args.combined_hud:
+            for label, harness in [('network','NetworkHarness'),('contract','HudContractHarness')]:
+                run(label,[args.java_home/'bin/java.exe','-cp',os.pathsep.join([str(fixture),cp]),'com.immortaladdon.orderguard.debuff.'+harness])
         result["status"] = "PASS"
     except Exception as failure:
         result["error"] = type(failure).__name__ + ": " + str(failure); print(result["error"], file=sys.stderr)

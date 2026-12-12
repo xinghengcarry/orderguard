@@ -9,8 +9,11 @@ import java.util.Optional;
 public final class ContentManagementCapabilities {
     private ContentManagementCapabilities() { }
     public static Optional<String> disabledReason(String profession) {
-        Optional<String> launch = ContentAdapterPlugin.disabledReason(profession);
-        return launch.isPresent() ? launch : ContentRuntimeCapabilities.disabledReason(profession);
+        return disabledForMask(profession,ContentCategory.ALL.mask);
+    }
+    public static Optional<String> disabledForMask(String profession, int mask) {
+        Optional<String> launch = ContentAdapterPlugin.disabledReason(profession, mask);
+        return launch.isPresent() ? launch : ContentRuntimeCapabilities.disabledReason(profession,mask);
     }
     public static String statusMessage() {
         Map<String, String> issues = new LinkedHashMap<>(ContentAdapterPlugin.unsupportedAdapters());
@@ -23,7 +26,7 @@ public final class ContentManagementCapabilities {
         Map<String, String> violations = new LinkedHashMap<>();
         state.masks().forEach((profession, mask) -> {
             if (profession.equals("*")) violations.put("*", "本世界 DCR 权威开关尚未确认，不能按全部启用进入玩法");
-            else if (mask != 0) disabledReason(profession).ifPresent(reason -> violations.put(profession, reason));
+            else if (mask != 0) disabledForMask(profession,mask).ifPresent(reason -> violations.put(profession,reason));
         });
         return Map.copyOf(violations);
     }

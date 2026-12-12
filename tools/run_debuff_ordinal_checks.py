@@ -16,6 +16,8 @@ parser.add_argument('--file-layout',choices=['zip','forge','forge-jij','forge-ji
 parser.add_argument('--archive-baseline',type=Path,help='0.4.2 candidate expected to reproduce empty-path FileNotFoundException')
 parser.add_argument('--malformed-holder',choices=['unrelated','related','absent'],help='Unreadable class bytes recovered using a non-initializing real-holder probe')
 args=parser.parse_args()
+if any(',' in case for case in args.cases):
+    parser.error('--cases expects space-separated scenario names, not a comma-separated list')
 core=args.core.resolve(strict=True)
 version=re.search(r'^mod_version=(.+)$',(PROJECT/'gradle.properties').read_text('utf-8'),re.M).group(1)
 release=(args.candidate or PROJECT/f'build/libs/immortal-序衡.{version}.jar').resolve(strict=True)
